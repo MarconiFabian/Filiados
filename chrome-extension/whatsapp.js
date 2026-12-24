@@ -105,7 +105,9 @@
   }
 
   async function clickWithProtection(button, payload) {
+    if (stopped) throw new Error('Envio interrompido.');
     await sendGuard(SEND_GUARD_TYPES.RESERVE, payload);
+    if (stopped || !button.isConnected) throw new Error('Envio interrompido antes do clique.');
     const previousCount = outgoingMessageCount();
     const previewRoot = button.closest?.('[role="dialog"]') || null;
     try {
@@ -192,11 +194,17 @@
   }
 
   async function sendText(text, guardPayload) {
-    const input = composer();
-    if (!input) throw new Error('Campo de mensagem não encontrado.');
+    const footer = document.querySelector('#main footer');
+    const input = footer?.querySelector('[contenteditable="true"]');
+    if (!input || input.innerText.trim() || document.querySelector('[role="dialog"]')) {
+      throw new Error('Feche a prévia e confira o rascunho antes de continuar.');
+    }
     pasteText(input, text);
     await sleep(900);
-    const button = sendButton(document);
+    if (document.querySelector('[role="dialog"]') || normalizeFingerprintPart(input.innerText) !== normalizeFingerprintPart(text)) {
+      throw new Error('Confira o texto no WhatsApp antes de continuar.');
+    }
+    const button = sendButton(footer);
     if (!button) throw new Error('Botão de enviar texto não encontrado.');
     await clickWithProtection(button, { ...guardPayload, mode: 'text' });
     await sleep(1800);
@@ -278,8 +286,12 @@
     const file = await downloadImage(item.image);
     const preview = await openImagePreview(file);
     if (!preview) throw new Error('A prévia da imagem não abriu.');
-    if (preview.caption) pasteText(preview.caption, item.text);
+    if (!preview.caption) throw new Error('Campo da legenda indisponível.');
+    pasteText(preview.caption, item.text);
     await sleep(900);
+    if (normalizeFingerprintPart(preview.caption.innerText) !== normalizeFingerprintPart(item.text)) {
+      throw new Error('A legenda está incompleta ou repetida. Confira a prévia.');
+    }
     const button = sendButton(preview.dialog || document) || preview.button;
     if (!button) throw new Error('Botão de enviar imagem não encontrado.');
     await clickWithProtection(button, { ...guardPayload, mode: 'image' });
@@ -351,8 +363,8 @@
 
         const protection = await sendGuard(SEND_GUARD_TYPES.CHECK, guardPayload);
         if (protection.protected) {
-          if (protection.reason === 'busy') {
-            setStatus(`${label} Outro envio está em confirmação. A fila foi pausada para não duplicar anúncios.`, true);
+          if (protection.reason !== 'sent') {
+            setStatus(`${label} Confira o envio anterior no WhatsApp. A fila foi pausada para não duplicar anúncios.`, true);
             stopped = true;
             break;
           }
@@ -391,6 +403,12 @@
           }
 
           const imageError = error?.message || String(error);
+          if (stopped || !window.confirm(imageError + '\nEnviar apenas o texto, sem a foto?')) {
+            await logDelivery('failed', queue[index], guardPayload, imageError);
+            setStatus(label + ' Envio pausado. Confira a imagem e a legenda.', true);
+            stopped = true;
+            break;
+          }
           try {
             setStatus(`${label} Foto falhou antes do envio; enviando o anúncio uma única vez em texto...`, true);
             await sendText(queue[index].text, guardPayload);

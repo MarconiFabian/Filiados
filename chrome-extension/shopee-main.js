@@ -35,7 +35,12 @@
   const money = (value) => {
     const unwrapped = unwrapMoney(value);
     if (typeof unwrapped === 'string' && /[.,]/.test(unwrapped)) {
-      const parsed = Number(unwrapped.replace(/R\$\s*/gi, '').replace(/\s+/g, '').replace(/\./g, '').replace(',', '.'));
+      const amount = unwrapped.trim().replace(/^R\$\s*/i, '');
+      if (!/^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$|^\d+\.\d{1,2}$/.test(amount)) return null;
+      const normalized = amount.includes(',') || /^\d{1,3}(?:\.\d{3})+$/.test(amount)
+        ? amount.replace(/\./g, '').replace(',', '.')
+        : amount;
+      const parsed = Number(normalized);
       return Number.isFinite(parsed) && parsed > 0 && parsed <= 1000000 ? parsed : null;
     }
     const raw = Number(unwrapped);
@@ -96,26 +101,24 @@
       ? models.find((model) => String(model?.modelid ?? model?.model_id ?? '') === selectedModelId)
       : null;
 
-    const price = firstMoney([
+    const price = selectedModel ? money(selectedModel.price) : firstMoney([
       productPrice.single_value,
       productPrice.range_min,
       productPrice.price_min,
-      selectedModel?.price,
       item.price_min,
       item.price,
     ]);
     if (price === null) return;
 
-    const priceMax = firstMoney([
+    const priceMax = selectedModel ? null : firstMoney([
       productPrice.range_max,
       productPrice.price_max,
       item.price_max,
     ]);
-    const originalPrice = firstMoney([
+    const originalPrice = selectedModel ? money(selectedModel.price_before_discount) : firstMoney([
       productPrice.single_value_before_discount,
       productPrice.range_min_before_discount,
       productPrice.price_before_discount,
-      selectedModel?.price_before_discount,
       item.price_min_before_discount,
       item.price_before_discount,
     ]);

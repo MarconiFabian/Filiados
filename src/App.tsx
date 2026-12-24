@@ -10,6 +10,7 @@ import {
   Image as ImageIcon, 
   Clipboard, 
   Trash2, 
+  ShoppingBag,
   LayoutDashboard, 
   Settings, 
   ExternalLink,
@@ -85,15 +86,22 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+function ProductImage({ src, alt, className }: { src: string; alt: string; className: string }) {
+  const [failed, setFailed] = useState('');
+  if (!src || failed === src) {
+    return <span className="flex h-full items-center justify-center text-slate-500" role="img" aria-label="Foto indisponível"><ImageIcon size={26} /></span>;
+  }
+  return <img src={src} alt={alt} className={className} onError={() => setFailed(src)} />;
+}
+
 function parseCurrencyValue(value: string | number): number | null {
   if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : null;
-  let normalized = String(value ?? '').replace(/R\$\s*/gi, '').replace(/\s+/g, '').trim();
-  if (!normalized) return null;
-  if (normalized.includes(',')) {
-    normalized = normalized.replace(/\./g, '').replace(',', '.');
-  } else if (/^\d{1,3}(\.\d{3})+$/.test(normalized)) {
+  let normalized = String(value ?? '').trim().replace(/^R\$\s*/i, '');
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(normalized)) {
     normalized = normalized.replace(/\./g, '');
   }
+  if (!/^\d+(?:[.,]\d{1,2})?$/.test(normalized)) return null;
+  normalized = normalized.replace(',', '.');
   const parsed = Number(normalized);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
@@ -209,7 +217,7 @@ interface DeliveryHistoryEntry {
   timestamp: number;
 }
 
-const REQUIRED_EXTENSION_VERSION = '1.0.14';
+const REQUIRED_EXTENSION_VERSION = '1.0.15';
 const STORAGE_KEY = 'ml_afiliados_v1';
 
 enum OperationType {
@@ -260,6 +268,7 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
 }
 
 type ShopeeExtensionCapture = {
+  priceMax?: string | number;
   ok?: boolean;
   price?: string | number;
   originalPrice?: string | number;
@@ -302,7 +311,7 @@ function captureShopeeWithExtension(url: string): Promise<ShopeeExtensionCapture
     const startupTimeout = window.setTimeout(() => {
       if (started) return;
       cleanup();
-      reject(new Error('Atualize a extensão ML Afiliados Sender para a versão 1.0.14.'));
+      reject(new Error('Atualize a extensão ML Afiliados Sender para a versão 1.0.15.'));
     }, 2_500);
     const captureTimeout = window.setTimeout(() => {
       cleanup();
@@ -321,7 +330,7 @@ function captureShopeeWithExtension(url: string): Promise<ShopeeExtensionCapture
 
 async function downloadExtensionArchive() {
   try {
-    const response = await fetch('/ml-afiliados-sender-v1.0.14.zip.b64', { cache: 'no-store' });
+    const response = await fetch('/ml-afiliados-sender-v1.0.15.zip.b64', { cache: 'no-store' });
     if (!response.ok) throw new Error(`Download respondeu HTTP ${response.status}.`);
     const encoded = (await response.text()).replace(/\s+/g, '');
     const binary = window.atob(encoded);
@@ -331,7 +340,7 @@ async function downloadExtensionArchive() {
     const objectUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
     const anchor = document.createElement('a');
     anchor.href = objectUrl;
-    anchor.download = 'ml-afiliados-sender-v1.0.14.zip';
+    anchor.download = 'ml-afiliados-sender-v1.0.15.zip';
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -383,7 +392,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [activeWorkspace, setActiveWorkspace] = useState<'products' | 'editor' | 'preview'>('products');
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+
   const [globalSettings, setGlobalSettings] = useState<GlobalSettings>({
     groupLink: 'https://divulgador.app/sua-bio',
     defaultCoupon: '',
@@ -739,6 +748,11 @@ export default function App() {
     }
   }, [products, user]);
 
+  useEffect(() => {
+    setShareStep(1);
+    setPriceBeforeDiscount(null);
+  }, [selectedProductId]);
+
   // Sync local state when selection changes
   useEffect(() => {
     if (!selectedProductId) {
@@ -838,13 +852,24 @@ export default function App() {
       let originalValue = parseCurrencyValue(data.originalPrice);
       let requiresManualPrice = data.requiresManualPrice === true;
       let shopeeCaptureWarning = '';
+      const serverMax = parseCurrencyValue(data.priceMax ?? '');
+      if (marketplace.id === 'shopee' && priceValue !== null && serverMax !== null && serverMax > priceValue) {
+        shopeeCaptureWarning = 'Selecione a variação entre ' + formatCurrency(priceValue) + ' e ' + formatCurrency(serverMax) + ' e informe o preço no editor.';
+        priceValue = null;
+        requiresManualPrice = true;
+      }
 
-      if (marketplace.id === 'shopee' && requiresManualPrice) {
+
+      if (marketplace.id === 'shopee' && requiresManualPrice && !shopeeCaptureWarning) {
         try {
           const captured = await captureShopeeWithExtension(normalizedUrl);
           const capturedPrice = parseCurrencyValue(captured.price);
           const capturedOriginalPrice = parseCurrencyValue(captured.originalPrice);
-          if (capturedPrice !== null && capturedPrice > 0) {
+          const rangeEnd = parseCurrencyValue(captured.priceMax ?? '');
+          if (capturedPrice !== null && rangeEnd !== null && rangeEnd > capturedPrice) {
+            priceValue = null;
+            shopeeCaptureWarning = 'Escolha a variação e informe o preço entre ' + formatCurrency(capturedPrice) + ' e ' + formatCurrency(rangeEnd) + '.';
+          } else if (capturedPrice !== null && capturedPrice > 0) {
             priceValue = capturedPrice;
             originalValue = capturedOriginalPrice;
             requiresManualPrice = false;
@@ -876,7 +901,7 @@ export default function App() {
           : '',
         originalPrice,
         coupon: typeof data.coupon === 'string' && data.coupon.trim() ? data.coupon.trim() : globalSettings.defaultCoupon,
-        link: typeof data.originalLink === 'string' ? data.originalLink : normalizedUrl,
+        link: normalizedUrl,
         groupLink: globalSettings.groupLink,
         category: autoCategorize(title),
         store: typeof data.store === 'string' && data.store.trim() ? data.store.trim() : marketplace.name,
@@ -914,19 +939,19 @@ export default function App() {
     try {
       await updateDoc(doc(db, path), updates);
     } catch (err) {
+      toast.error("Não foi possível salvar. Confira suas alterações antes de sair.");
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
   };
 
+  const activeDraft = useRef(localProduct);
+  activeDraft.current = localProduct;
+
   const handleLocalUpdate = (updates: Partial<Product>) => {
-    if (!localProduct) return;
-    const updated = { ...localProduct, ...updates };
-    setLocalProduct(updated);
-    
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      updateProduct(localProduct.id, updates);
-    }, 1000);
+    if (!localProduct || activeDraft.current?.id !== localProduct.id) return;
+    setLocalProduct(current => current && { ...current, ...updates });
+    // Firestore queues each field patch locally, even before the server replies.
+    void updateProduct(localProduct.id, updates);
   };
 
   const deleteProduct = async (id: string) => {
@@ -996,31 +1021,36 @@ export default function App() {
     return lines.join('\n');
   };
 
-  const handleCopy = () => {
-    if (!selectedProduct) return;
-    navigator.clipboard.writeText(formatText(selectedProduct));
+  const handleCopy = async () => {
+    if (!localProduct || !canPublish(localProduct)) return;
+    try {
+      await navigator.clipboard.writeText(formatText(localProduct));
+    } catch {
+      toast.error('Não foi possível copiar. Verifique a permissão do navegador.');
+      return;
+    }
     setIsCopied(true);
     setTimeout(() => setIsCopied(false), 2000);
   };
 
   const handleShare = () => {
-    if (!selectedProduct) return;
-    const text = encodeURIComponent(formatText(selectedProduct));
+    if (!localProduct || !canPublish(localProduct)) return;
+    const text = encodeURIComponent(formatText(localProduct));
     window.open(`https://wa.me/?text=${text}`, '_blank');
   };
 
   const shareToWhatsApp = async () => {
-    if (!selectedProduct) return;
+    if (!localProduct || !canPublish(localProduct)) return;
 
     // Celebration for super offers
-    if (selectedProduct.isHighlight) {
+    if (localProduct.isHighlight) {
       fireCelebration();
     }
 
     setIsSharing(true);
     
     try {
-      const text = formatText(selectedProduct);
+      const text = formatText(localProduct);
       
       if (shareStep === 1) {
         const encodedText = encodeURIComponent(text);
@@ -1036,7 +1066,7 @@ export default function App() {
       } else {
         toast.loading("Copiando foto...", { id: 'img-toast' });
         
-        const proxiedUrl = `/api/proxy-image?url=${encodeURIComponent(selectedProduct.image)}`;
+        const proxiedUrl = `/api/proxy-image?url=${encodeURIComponent(localProduct.image)}`;
         const response = await fetch(proxiedUrl, { headers: await getApiAuthHeaders() });
         if (!response.ok) throw new Error("Erro na imagem");
         const blob = await response.blob();
@@ -1102,9 +1132,9 @@ export default function App() {
   };
 
   const handleDownloadImage = async () => {
-    if (!selectedProduct?.image) return;
+    if (!localProduct?.image) return;
     try {
-      const proxiedUrl = `/api/proxy-image?url=${encodeURIComponent(selectedProduct.image)}`;
+      const proxiedUrl = `/api/proxy-image?url=${encodeURIComponent(localProduct.image)}`;
       const response = await fetch(proxiedUrl, { headers: await getApiAuthHeaders() });
       if (!response.ok) throw new Error(`Imagem indisponível (${response.status}).`);
       const contentType = response.headers.get('content-type') || '';
@@ -1113,22 +1143,22 @@ export default function App() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `produto-${selectedProduct.id}.png`;
+      a.download = `produto-${localProduct.id}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      window.open(selectedProduct.image, '_blank');
+      window.open(localProduct.image, '_blank');
     }
   };
 
   const copyImageToClipboard = async () => {
-    if (!selectedProduct?.image) return;
+    if (!localProduct?.image) return;
     
     try {
       toast.loading("Copiando imagem...", { id: 'copy-img-toast' });
-      const proxiedUrl = `/api/proxy-image?url=${encodeURIComponent(selectedProduct.image)}`;
+      const proxiedUrl = `/api/proxy-image?url=${encodeURIComponent(localProduct.image)}`;
       const response = await fetch(proxiedUrl, { headers: await getApiAuthHeaders() });
       if (!response.ok) throw new Error("Erro na imagem");
       const blob = await response.blob();
@@ -1175,19 +1205,19 @@ export default function App() {
   };
 
   const improveTitleWithAI = async () => {
-    if (!selectedProduct || isAiLoading) return;
+    if (!localProduct || isAiLoading) return;
     
     setIsAiLoading(true);
     try {
       const response = await fetch('/api/improve-title', {
         method: 'POST',
         headers: await getApiAuthHeaders(true),
-        body: JSON.stringify({ title: selectedProduct.title }),
+        body: JSON.stringify({ title: localProduct.title }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Serviço de IA indisponível.');
       const newTitle = typeof data.title === 'string' ? data.title.trim() : '';
-      if (newTitle) {
+      if (newTitle && activeDraft.current?.title === localProduct.title) {
         handleLocalUpdate({ title: newTitle });
       }
     } catch (err) {
@@ -1244,12 +1274,23 @@ export default function App() {
     }, window.location.origin);
   });
 
-  const getPublicationSelection = () => products.filter((product) => !!product.selected);
+  const getPublicationSelection = () => products
+    .filter(product => product.selected)
+    .map(product => localProduct?.id === product.id ? { ...localProduct, selected: true } : product);
+
+  const canPublish = (product: Product) => {
+    if (!validatePublicationSelection([product]).invalid.length) return true;
+    toast.error('Confira o título, o preço e o link da loja antes de publicar.');
+    return false;
+  };
 
   const validatePublicationSelection = (items: Product[]) => {
     const invalid = items.filter((product) => {
       const price = parseCurrencyValue(product.price);
-      return !product.title?.trim() || !product.link?.trim() || price === null || price <= 0;
+      const store = detectMarketplaceUrl(product.link);
+      return !product.title?.trim() || !store || store.id !== resolveProductMarketplace(product).id
+        || /\s/.test(product.link.trim()) || price === null || price <= 0
+        || (!!product.originalPrice?.trim() && !parseCurrencyValue(product.originalPrice));
     });
     const missingImage = items.filter((product) => !/^https:\/\//i.test(product.image || ''));
     return { invalid, missingImage };
@@ -1479,19 +1520,22 @@ export default function App() {
 
   if (!user) {
     return (
-      <div className="login-shell flex min-h-screen w-full items-center justify-center bg-slate-950 p-5 sm:p-8">
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-md space-y-8 rounded-[32px] border border-slate-200 bg-white p-7 text-center shadow-2xl sm:p-10"
-        >
-          <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl bg-amber-400 shadow-xl shadow-amber-400/20">
-            <Zap className="fill-slate-950 text-slate-950" size={40} />
+      <div className="login-shell">
+        <div className="login-art">
+          <div className="brand"><Zap fill="currentColor" /> Afiliados Pro</div>
+          <div className="offer-art" aria-hidden="true">
+            <div className="orbit" />
+            <div className="ticket back" />
+            <div className="ticket front"><ShoppingBag size={112} strokeWidth={1.35} /><i /><i /></div>
+            <span className="stamp"><Percent size={52}/></span>
+            <span className="plane"><Send size={39}/></span>
           </div>
-          <div>
-            <h1 className="text-3xl font-black text-slate-900 tracking-tight leading-tight">Afiliados Pro</h1>
-            <p className="mt-3 text-base font-medium leading-relaxed text-slate-600">Crie, organize e publique ofertas do Mercado Livre, Amazon, AliExpress e Shopee com apresentação profissional.</p>
-          </div>
+          <div className="partners">{MARKETPLACES.map(store => <span key={store.id}>{store.name}</span>)}</div>
+        </div>
+        <motion.div initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} className="login-content">
+          <div className="brand"><Zap fill="currentColor" /> Afiliados Pro</div>
+          <h1>Suas ofertas em um só lugar.</h1>
+          <p>Importe produtos, revise os preços e prepare anúncios para compartilhar no WhatsApp.</p>
           {loginError && (
             <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-left text-sm font-bold text-red-700">
               <p>{loginError}</p>
@@ -1515,18 +1559,8 @@ export default function App() {
             disabled={isLoginLoading}
             className="w-full py-3 bg-white text-slate-500 border border-slate-200 rounded-xl font-bold text-sm hover:bg-slate-50 transition-all flex items-center justify-center gap-2"
           >
-             Entrar por redirecionamento (alternativa)
+             Usar login por redirecionamento
           </button>
-          <div className="pt-4 border-t border-slate-100 grid grid-cols-2 gap-4">
-             <div className="text-left">
-                <p className="text-xs font-black uppercase tracking-wider text-slate-500">Multiusuário</p>
-                <p className="mt-1 text-sm font-semibold leading-snug text-slate-700">Seus dados ficam salvos na nuvem.</p>
-             </div>
-             <div className="text-left">
-                <p className="text-xs font-black uppercase tracking-wider text-slate-500">Captura rápida</p>
-                <p className="mt-1 text-sm font-semibold leading-snug text-slate-700">Importe ofertas com poucos cliques.</p>
-             </div>
-          </div>
         </motion.div>
       </div>
     );
@@ -1566,7 +1600,7 @@ export default function App() {
                 <button type="button" onClick={() => !isQueueSending && setIsReviewOpen(false)} className="rounded-xl p-2 text-slate-300 hover:bg-white/10 hover:text-white"><X size={23} /></button>
               </div>
 
-              <div className="grid gap-3 border-b border-slate-200 bg-slate-50 p-4 sm:grid-cols-3 sm:p-5">
+              <div className="review-summary grid grid-cols-3 gap-2 border-b border-slate-200 bg-slate-50 p-3 sm:p-5">
                 <div className="rounded-2xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-bold text-slate-500">Produtos</p>
                   <p className="mt-1 text-2xl font-black text-slate-950">{getPublicationSelection().length}</p>
@@ -1589,7 +1623,7 @@ export default function App() {
                   return (
                     <article key={product.id} className="grid grid-cols-[72px_1fr] gap-4 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:grid-cols-[88px_1fr_auto] sm:items-center">
                       <div className="flex h-[72px] w-[72px] items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:h-[88px] sm:w-[88px]">
-                        {hasImage ? <img src={product.image} alt="" className="h-full w-full object-contain" /> : <ImageIcon className="text-slate-300" size={28} />}
+                        {hasImage ? <ProductImage src={product.image} alt="" className="h-full w-full object-contain" /> : <ImageIcon className="text-slate-300" size={28} />}
                       </div>
                       <div className="min-w-0">
                         <div className="mb-1 flex flex-wrap items-center gap-2">
@@ -1715,7 +1749,7 @@ export default function App() {
                       return (
                         <article key={entry.id} className="grid grid-cols-[56px_1fr] gap-3 rounded-2xl border border-slate-200 p-3 sm:grid-cols-[64px_1fr_auto] sm:items-center sm:p-4">
                           <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:h-16 sm:w-16">
-                            {entry.image ? <img src={entry.image} alt="" className="h-full w-full object-contain" /> : <Package className="text-slate-300" size={24} />}
+                            {entry.image ? <ProductImage src={entry.image} alt="" className="h-full w-full object-contain" /> : <Package className="text-slate-300" size={24} />}
                           </div>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
@@ -2083,7 +2117,7 @@ export default function App() {
           </div>
           <div className="min-w-0">
             <h1 className="truncate text-lg font-black leading-tight text-white sm:text-xl">Afiliados Pro</h1>
-            <p className="truncate text-xs font-semibold text-slate-400">Central profissional de anúncios</p>
+            <p className="truncate text-xs font-semibold text-slate-400">Central de ofertas</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -2177,20 +2211,20 @@ export default function App() {
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-blue-600">Etapa 1</p>
-              <h2 className="text-lg font-black text-slate-950">Produtos e fila</h2>
+              <h2 className="text-lg font-black text-slate-950">Produtos</h2>
             </div>
             <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-bold text-slate-600 shadow-sm">{products.length} itens</span>
           </div>
           
-          <div className="flex flex-col space-y-4 lg:h-full lg:overflow-hidden">
+          <div className="product-tools flex flex-col gap-3">
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div>
-                <label className="mb-2 block text-xs font-black uppercase tracking-wide text-slate-600">Link individual do produto</label>
+                <label className="mb-2 block text-xs font-black uppercase tracking-wide text-slate-600">Link do produto</label>
                 <input 
                   type="text" 
                   value={inputUrl}
                   onChange={(e) => setInputUrl(e.target.value)}
-                  placeholder="Cole o link do Mercado Livre, Amazon, AliExpress ou Shopee..."
+                  placeholder="Cole aqui o link da oferta"
                   className="w-full rounded-xl border border-slate-300 bg-slate-50 p-3.5 text-sm font-medium outline-none transition-all placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-100"
                 />
                 <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Marketplaces aceitos">
@@ -2206,7 +2240,7 @@ export default function App() {
                 disabled={isLoading || !inputUrl}
                 className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-bold text-white shadow-sm transition-all hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-200 disabled:opacity-50"
               >
-                {isLoading ? <div className="w-4 h-4 border-2 border-white/20 border-t-white animate-spin rounded-full" /> : <><Plus size={14} /> Adicionar Produto</>}
+                {isLoading ? <div className="w-4 h-4 border-2 border-white/20 border-t-white animate-spin rounded-full" /> : <><Plus size={14} /> Adicionar produto</>}
               </button>
             </div>
 
@@ -2229,11 +2263,11 @@ export default function App() {
               </ol>
             </details>
 
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
+            <div className="extension-box">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[11px] font-black uppercase tracking-wider text-emerald-900">Extensão ML Afiliados Sender</p>
-                  <p className="mt-1 text-[10px] font-bold text-emerald-700">Versão 1.0.14 para Google Chrome</p>
+                  <p className="text-[11px] font-black uppercase tracking-wider text-emerald-900">ML Afiliados Sender</p>
+                  <p className="mt-1 text-[10px] font-bold text-emerald-700">Chrome · v1.0.15</p>
                 </div>
                 <button
                   type="button"
@@ -2246,7 +2280,7 @@ export default function App() {
 
               <details className="mt-4 rounded-xl border border-emerald-200 bg-white p-3">
                 <summary className="cursor-pointer text-[10px] font-black uppercase text-emerald-900">
-                  Ver instruções de instalação passo a passo
+                  Como instalar a extensão
                 </summary>
                 <ol className="mt-3 list-decimal space-y-2 pl-5 text-[10px] font-bold leading-relaxed text-slate-700">
                   <li>Clique em <b>Baixar extensão</b> e aguarde o arquivo ZIP terminar de baixar.</li>
@@ -2255,7 +2289,7 @@ export default function App() {
                   <li>Ative o <b>Modo do desenvolvedor</b> no canto superior direito.</li>
                   <li>Clique em <b>Carregar sem compactação</b>.</li>
                   <li>Selecione a pasta extraída que contém o arquivo <b>manifest.json</b>.</li>
-                  <li>Confirme que aparece <b>ML Afiliados Sender — versão 1.0.14</b> e deixe a extensão ativada.</li>
+                  <li>Confirme que aparece <b>ML Afiliados Sender — versão 1.0.15</b> e deixe a extensão ativada.</li>
                   <li>Fixe a extensão no ícone de quebra-cabeça do Chrome e abra o WhatsApp Web.</li>
                 </ol>
                 <p className="mt-3 rounded-lg bg-amber-50 p-2 text-[9px] font-bold text-amber-800">
@@ -2270,7 +2304,7 @@ export default function App() {
                 "flex items-center justify-between rounded-lg border px-3 py-2 text-[10px] font-bold",
                 selectedCount > 0 ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-slate-200 bg-white text-slate-500"
               )}>
-                <span>{selectedCount > 0 ? 'Fila pronta para envio' : 'Selecione produtos na fila'}</span>
+                <span>{selectedCount > 0 ? 'Para revisão' : 'Selecione produtos na fila'}</span>
                 <span className="rounded-full bg-white px-2 py-0.5 tabular-nums shadow-sm">{selectedCount} selecionado{selectedCount === 1 ? '' : 's'}</span>
               </div>
               {/* Bookmarklet 1: Capture */}
@@ -2305,7 +2339,7 @@ export default function App() {
                     className="w-full bg-slate-900 border border-yellow-500/30 px-3 py-3 rounded-xl text-[10px] text-yellow-500 font-bold flex items-center justify-center gap-2 cursor-grab active:cursor-grabbing hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-400 transition-all group shadow-lg"
                   >
                     <Target size={14} className="text-yellow-500" />
-                    <span>1. CAPTURAR OFERTAS NO MERCADO LIVRE (V11)</span>
+                    <span>Capturar no Mercado Livre</span>
                   </button>
 
                   {/* Bookmarklet 2: Auto-Sender V6 */}
@@ -2314,18 +2348,15 @@ export default function App() {
                     draggable={false}
                     onClick={openPublicationReview}
                     onDragStart={(e) => {
-                      const selectedItems = products.filter(p => !!p.selected);
+                      const selectedItems = getPublicationSelection();
                       if (selectedItems.length === 0) {
                         toast.error('MARQUE OS PRODUTOS NA FILA PRIMEIRO!');
                         e.preventDefault();
                         return;
                       }
-                      const incompleteProducts = selectedItems.filter((product) => {
-                        const price = parseCurrencyValue(product.price);
-                        return price === null || price <= 0;
-                      });
+                      const incompleteProducts = validatePublicationSelection(selectedItems).invalid;
                       if (incompleteProducts.length > 0) {
-                        toast.error(`Preencha o preço de ${incompleteProducts.length} produto(s) antes de enviar.`);
+                        toast.error(`Revise os dados de ${incompleteProducts.length} produto(s) antes de enviar.`);
                         e.preventDefault();
                         return;
                       }
@@ -2352,11 +2383,11 @@ export default function App() {
                     )}
                   >
                     <Zap size={14} className="text-white fill-emerald-200" />
-                    <span>2. REVISAR E ENVIAR {selectedCount > 0 ? `${selectedCount} SELECIONADO${selectedCount === 1 ? '' : 'S'}` : 'SELECIONADOS'}</span>
+                    <span>Revisar e enviar {selectedCount > 0 ? `${selectedCount} SELECIONADO${selectedCount === 1 ? '' : 'S'}` : 'SELECIONADOS'}</span>
                   </button>
                 </div>
 
-                <div className="flex-1 overflow-hidden flex flex-col pt-2">
+                <div className="product-list flex flex-col pt-2">
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
                   <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Fila ({filteredProducts.length})</h3>
@@ -2397,9 +2428,9 @@ export default function App() {
                 ))}
               </div>
 
-              <div className="flex-1 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
+              <div className="space-y-2 pr-1">
                 {filteredProducts.length === 0 ? (
-                  <div className="text-center py-12 opacity-50 space-y-2">
+                  <div className="text-center py-6 space-y-2">
                      <Package size={32} className="mx-auto text-slate-300" />
                      <p className="text-[10px] font-bold text-slate-500 uppercase tracking-tighter">Nenhum produto</p>
                   </div>
@@ -2458,7 +2489,7 @@ export default function App() {
 
                         <div className="w-10 h-10 bg-white rounded-lg border border-slate-100 flex-shrink-0 overflow-hidden">
                         {p.image ? (
-                          <img src={p.image} className="w-full h-full object-contain" alt="" />
+                          <ProductImage src={p.image} className="w-full h-full object-contain" alt="" />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center text-slate-300">
                             <ImageIcon size={16} />
@@ -2481,7 +2512,7 @@ export default function App() {
                           <p className={cn("text-[11px] font-bold truncate", selectedProductId === p.id ? "text-blue-600" : "text-slate-800")}>{p.title}</p>
                         </div>
                         <p className={cn("text-[10px] font-medium", parseCurrencyValue(p.price) ? "text-slate-500" : "text-amber-700")}>
-                          {parseCurrencyValue(p.price) ? `R$ ${p.price}` : 'Preço pendente'}
+                          {parseCurrencyValue(p.price) ? formatCurrency(p.price) : 'Preço pendente'}
                         </p>
                       </div>
                       </div>
@@ -2737,7 +2768,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="pt-6 flex gap-4 border-t border-slate-100">
+              <div className="editor-actions pt-6 grid grid-cols-2 gap-3 border-t border-slate-100 sm:flex">
                 <button 
                   onClick={handleDownloadImage}
                   className="flex-1 flex flex-col items-center gap-1.5 p-4 border border-slate-200 rounded-xl hover:bg-slate-50 transition-all group"
@@ -2784,12 +2815,12 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div className="h-full flex flex-col items-center justify-center text-center p-12 opacity-30 select-none">
+            <div className="h-full flex flex-col items-center justify-center text-center p-6 select-none empty-edit">
               <div className="w-24 h-24 bg-slate-100 rounded-3xl flex items-center justify-center mb-6">
                 <LayoutDashboard size={48} className="text-slate-300" />
               </div>
-              <h3 className="text-xl font-black text-slate-900 mb-2 uppercase tracking-tight">Editor Vazio</h3>
-              <p className="text-slate-500 text-sm max-w-xs font-medium">Selecione um produto da lista à esquerda para começar a editar seu anúncio.</p>
+              <h3 className="text-xl font-black text-slate-900 mb-2 uppercase tracking-tight">Selecione uma oferta</h3>
+              <p className="text-slate-500 text-sm max-w-xs font-medium">Adicione um link ou escolha um produto da fila para editar os detalhes do anúncio.</p>
             </div>
           )}
         </section>
@@ -2806,13 +2837,13 @@ export default function App() {
             </div>
             <button type="button" onClick={() => setActiveWorkspace('editor')} className="rounded-xl bg-white px-3 py-2 text-sm font-bold text-slate-700 shadow-sm">Voltar ao editor</button>
           </div>
-          <div className="relative my-auto flex h-[600px] w-full max-w-[340px] flex-col overflow-hidden rounded-[40px] border-[10px] border-slate-900 bg-[#E5DDD5] shadow-2xl">
+          <div className="phone relative my-auto flex h-[600px] w-full max-w-[340px] flex-col overflow-hidden rounded-[40px] border-[10px] border-slate-900 bg-[#E5DDD5] shadow-2xl">
             {/* WhatsApp Header */}
-            <div className="bg-[#075E54] p-4 pt-12 flex items-center gap-3 shrink-0">
-               <div className="w-10 h-10 rounded-full bg-slate-300 overflow-hidden flex items-center justify-center text-xl">🔥</div>
+            <div className="bg-[#075E54] p-4 flex items-center gap-3 shrink-0">
+               <div className="w-10 h-10 rounded-full bg-slate-300 overflow-hidden flex items-center justify-center text-xl"><ShoppingBag size={20} /></div>
                <div className="flex-1 min-w-0">
-                 <p className="text-white text-sm font-bold truncate">🛒 Grupo de Promoções Pro</p>
-                 <p className="text-white/60 text-[10px] font-medium">online</p>
+                 <p className="text-white text-sm font-bold truncate">Grupo de ofertas</p>
+                 <p className="text-white/60 text-[10px] font-medium">Prévia do WhatsApp</p>
                </div>
                <div className="flex gap-2">
                  <div className="w-1 h-1 bg-white/50 rounded-full" />
@@ -2859,7 +2890,7 @@ export default function App() {
                       globalSettings.cardStyle === 'soft' && "rounded-[24px]",
                       globalSettings.cardStyle === 'glass' && "rounded-xl"
                     )}>
-                       <img src={localProduct.image} className="w-full h-full object-contain" alt={localProduct.title} />
+                       <ProductImage src={localProduct.image} className="w-full h-full object-contain" alt={localProduct.title} />
                     </div>
                   ) : (
                     <div className="w-full aspect-square bg-slate-50 rounded-xl mb-3 border border-dashed border-slate-200 flex items-center justify-center">
@@ -2943,9 +2974,9 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                <div className="h-full flex items-center justify-center flex-col opacity-5 text-slate-400">
+                <div className="h-full flex items-center justify-center flex-col text-slate-600">
                    <Send size={64} />
-                   <p className="text-xs font-black uppercase mt-4">Aguardando Mensagem</p>
+                   <p className="text-xs font-black uppercase mt-4">Prévia do anúncio</p>
                 </div>
               )}
             </div>
@@ -2965,9 +2996,9 @@ export default function App() {
       <footer className="relative z-50 hidden items-center justify-between border-t border-slate-200 bg-white px-6 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-500 sm:flex">
         <div className="flex items-center gap-6">
           <span className="flex items-center gap-2">
-            <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span> Sistema Pronto
+            <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span> Sessão iniciada
           </span>
-          <span className="hidden sm:inline">Marketplaces: <b className="text-slate-800">4 ativos</b></span>
+          <span className="hidden sm:inline">Marketplaces: <b className="text-slate-800">4 disponíveis</b></span>
           <span className="hidden lg:inline">Usuário: <b className="text-blue-600 lowercase">{user.email}</b></span>
         </div>
         <div className="flex gap-4">

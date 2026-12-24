@@ -11,21 +11,20 @@ type ProductData = {
   title: string;
   image: string;
   currentValue: number | null;
+  priceMax?: number | null;
   originalValue: number | null;
   coupon: string;
   store: string;
 };
 
 function parsePrice(value: unknown): number | null {
-  let normalized = String(value ?? '').replace(/[^\d.,]/g, '').trim();
+  const amount = String(value ?? '').trim().split(/\s*[-–]\s*(?=R\$)/)[0];
+  let normalized = amount.replace(/^R\$\s*/i, '').trim();
   if (!normalized) return null;
 
-  const comma = normalized.lastIndexOf(',');
-  const dot = normalized.lastIndexOf('.');
-  if (comma > dot) normalized = normalized.replace(/\./g, '').replace(',', '.');
-  else if (dot > comma && /^\d{1,3}(\.\d{3})+$/.test(normalized)) normalized = normalized.replace(/\./g, '');
-  else if (comma >= 0) normalized = normalized.replace(',', '.');
-
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(normalized)) normalized = normalized.replace(/\./g, '');
+  if (!/^\d+(?:[.,]\d{1,2})?$/.test(normalized)) return null;
+  normalized = normalized.replace(',', '.');
   const parsed = Number(normalized);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
@@ -138,9 +137,12 @@ function extractMercadoLivre($: CheerioRoot): ProductData {
   result.image = attr($, ['.ui-pdp-image'], 'data-zoom') || attr($, ['.ui-pdp-image'], 'src') || result.image;
 
   const prices: Array<{ value: number; previous: boolean }> = [];
-  $('.andes-money-amount').each((_index, element) => {
+  const mainPrices = $('.ui-pdp-price .andes-money-amount, .ui-pdp-price__main-container .andes-money-amount');
+  const amounts = mainPrices.length ? mainPrices : $('.andes-money-amount');
+  amounts.each((_index, element) => {
     const amount = $(element);
-    if (amount.closest('.ui-pdp-installments, .ui-search-installments').length > 0) return;
+    if (!mainPrices.length && (amount.closest('aside').length || /frete|envio|parcela/i.test(amount.parent().clone().children().remove().end().text()))) return;
+    if (amount.closest('.ui-pdp-installments, .ui-search-installments, [class*="installment"], [class*="shipping"], [class*="recommendation"]').length > 0) return;
     const fraction = amount.find('.andes-money-amount__fraction').first().text().trim().replace(/[^0-9]/g, '');
     const cents = amount.find('.andes-money-amount__cents').first().text().trim().replace(/[^0-9]/g, '').padEnd(2, '0').slice(0, 2);
     const value = fraction ? Number(fraction + '.' + (cents || '00')) : parsePrice(amount.text());
@@ -250,10 +252,10 @@ function extractShopee($: CheerioRoot, html: string): ProductData {
     '.ZtlMLv img',
     'img[class*="product-image"]',
   ], 'src') || result.image;
-  result.currentValue = parsePrice(text($, [
-    '[data-testid="pdp-product-price"]',
-    '.IZPeQz',
-  ])) || result.currentValue;
+  const displayedPrice = text($, ['[data-testid="pdp-product-price"]', '.IZPeQz']);
+  const range = displayedPrice.split(/\s*(?:[-–]| a )\s*(?=R\$)/i);
+  result.currentValue = parsePrice(range[0]) || result.currentValue;
+  result.priceMax = range.length === 2 ? parsePrice(range[1]) : null;
   result.originalValue = parsePrice(text($, [
     '[data-testid="pdp-product-price-before-discount"]',
     '.ZA5sW5',
@@ -315,27 +317,31 @@ function shopeeApiImage(value: unknown): string {
   return 'https://down-br.img.susercontent.com/file/' + image.replace(/^\/+/, '');
 }
 
-export function extractShopeeApiProduct(payload: unknown): ProductData | null {
+export function extractShopeeApiProduct(payload: unknown, expected?: { shopId: string; itemId: string }): ProductData | null {
   const root = objectValue(payload);
   const data = objectValue(root.data);
   const nestedItem = objectValue(data.item);
   const item = Object.keys(nestedItem).length > 0 ? nestedItem : data;
   if (Object.keys(item).length === 0) return null;
 
+  if (root.error && Number(root.error) !== 0) return null;
+  if (String(item.currency || data.currency || 'BRL').toUpperCase() !== 'BRL') return null;
+  if (expected && (String(item.shopid ?? item.shop_id ?? data.shop_id) !== expected.shopId
+    || String(item.itemid ?? item.item_id ?? data.item_id) !== expected.itemId)) return null;
+  const productPrice = objectValue(objectValue(data.product_price).price);
   const models = Array.isArray(item.models)
     ? item.models.map(objectValue)
     : [];
-  const currentValue = firstShopeeApiPrice([
-    item.price,
-    item.price_min,
-    ...models.map((model) => model.price),
-    item.price_max,
+  const selectedId = item.selected_modelid ?? item.selected_model_id ?? data.selected_modelid;
+  const selected = selectedId == null ? null : models.find(
+    (model) => String(model.modelid ?? model.model_id) === String(selectedId)
+  );
+  const currentValue = firstShopeeApiPrice(selected ? [selected.price] : [
+    productPrice.single_value, productPrice.range_min, item.price_min, item.price,
   ]);
-  const originalValue = firstShopeeApiPrice([
-    item.price_min_before_discount,
-    item.price_before_discount,
-    ...models.map((model) => model.price_before_discount),
-    item.price_max_before_discount,
+  const originalValue = firstShopeeApiPrice(selected ? [selected.price_before_discount] : [
+    productPrice.single_value_before_discount, productPrice.range_min_before_discount,
+    item.price_min_before_discount, item.price_before_discount,
   ]);
   const shop = objectValue(item.shop);
   const title = stringValue(item.name);
@@ -345,6 +351,7 @@ export function extractShopeeApiProduct(payload: unknown): ProductData | null {
     title,
     image,
     currentValue,
+    priceMax: selected ? null : firstShopeeApiPrice([productPrice.range_max, item.price_max]),
     originalValue: originalValue !== null && currentValue !== null && originalValue > currentValue
       ? originalValue
       : null,
@@ -378,8 +385,8 @@ export async function fetchShopeeApiProduct(ids: { shopId: string; itemId: strin
 
   for (const attempt of attempts) {
     if (attempt.status !== 'fulfilled') continue;
-    const product = extractShopeeApiProduct(attempt.value.data);
-    if (product?.currentValue !== null) return product;
+    const product = extractShopeeApiProduct(attempt.value.data, ids);
+    if (product && product.currentValue !== null) return product;
   }
   return null;
 }
@@ -390,6 +397,7 @@ function mergeShopeeProduct(fallback: ProductData, apiProduct: ProductData | nul
     title: apiProduct.title || fallback.title,
     image: apiProduct.image || fallback.image,
     currentValue: apiProduct.currentValue ?? fallback.currentValue,
+    priceMax: apiProduct.priceMax ?? fallback.priceMax,
     originalValue: apiProduct.originalValue ?? fallback.originalValue,
     coupon: fallback.coupon || apiProduct.coupon,
     store: apiProduct.store || fallback.store,
@@ -487,6 +495,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json({
       title,
       image,
+      priceMax: product.priceMax ?? null,
       price: product.currentValue === null ? '' : formatPrice(product.currentValue),
       originalPrice: product.originalValue === null ? '' : formatPrice(product.originalValue),
       requiresManualPrice,

@@ -148,6 +148,11 @@ async function readSendGuardState() {
   const inFlight = rawInFlight && Number(rawInFlight.reservedAt) > now - IN_FLIGHT_TTL_MS
     ? rawInFlight
     : null;
+  // Um clique sem confirmação pode já ter publicado o anúncio.
+  if (rawInFlight && !inFlight && validFingerprint(rawInFlight.fingerprint)
+      && Number(rawInFlight.reservedAt) > now - SEND_HISTORY_TTL_MS) {
+    history[rawInFlight.fingerprint] ??= { ...rawInFlight, sentAt: rawInFlight.reservedAt, uncertain: true };
+  }
   if (Object.keys(history).length !== Object.keys(rawHistory).length || Boolean(rawInFlight) !== Boolean(inFlight)) {
     await chrome.storage.local.set({ [SENT_HISTORY_KEY]: history, [IN_FLIGHT_KEY]: inFlight });
   }
@@ -250,7 +255,7 @@ async function handleSendGuard(message, sender) {
     const fingerprint = message.fingerprint;
 
     if (message.type === 'ML_SEND_GUARD_CHECK') {
-      if (history[fingerprint]) return { ok: true, protected: true, reason: 'sent', sentAt: history[fingerprint].sentAt };
+      if (history[fingerprint]) return { ok: true, protected: true, reason: history[fingerprint].uncertain ? 'uncertain' : 'sent', sentAt: history[fingerprint].sentAt };
       if (inFlight?.fingerprint === fingerprint) return { ok: true, protected: true, reason: 'inflight', reservedAt: inFlight.reservedAt };
       if (inFlight) return { ok: true, protected: true, reason: 'busy', reservedAt: inFlight.reservedAt };
       return { ok: true, protected: false };
@@ -270,6 +275,7 @@ async function handleSendGuard(message, sender) {
       await chrome.storage.local.set({
         [IN_FLIGHT_KEY]: {
           fingerprint,
+          tabId: sender.tab.id,
           queueId: String(message.queueId || ''),
           index: Number(message.index) || 0,
           label: String(message.label || ''),
@@ -286,6 +292,10 @@ async function handleSendGuard(message, sender) {
     }
 
     if (message.type === 'ML_SEND_GUARD_COMMIT') {
+      if (!inFlight || inFlight.fingerprint !== fingerprint || inFlight.tabId !== sender.tab.id
+          || inFlight.queueId !== String(message.queueId || '') || inFlight.index !== Number(message.index)) {
+        return { ok: false, error: 'A confirmação não corresponde à reserva ativa.' };
+      }
       const sentAt = Date.now();
       history[fingerprint] = {
         sentAt,
@@ -359,7 +369,11 @@ async function captureShopeeApiFromTab(tabId) {
 
       const money = (value) => {
         if (typeof value === 'string' && /[.,]/.test(value)) {
-          const normalized = value.replace(/R\$\s*/gi, '').replace(/\s+/g, '').replace(/\./g, '').replace(',', '.');
+          const amount = value.trim().replace(/^R\$\s*/i, '');
+          if (!/^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$|^\d+\.\d{1,2}$/.test(amount)) return null;
+          const normalized = amount.includes(',') || /^\d{1,3}(?:\.\d{3})+$/.test(amount)
+            ? amount.replace(/\./g, '').replace(',', '.')
+            : amount;
           const parsed = Number(normalized);
           return Number.isFinite(parsed) && parsed > 0 && parsed <= 1000000 ? parsed : null;
         }
@@ -475,20 +489,25 @@ async function captureShopeeProduct(url) {
     const tab = await chrome.tabs.create({ url, active: true });
     tabId = tab.id;
     if (!tabId) throw new Error('Não foi possível abrir a página da Shopee.');
-    const pageResponseProduct = await waitForShopeePageCapture(tabId, 12_000);
+    const pageResponseProduct = await waitForShopeePageCapture(tabId, 3_000);
     if (pageResponseProduct?.price) return pageResponseProduct;
 
     await waitForTabComplete(tabId, 5_000).catch(() => chrome.tabs.get(tabId));
     await sleep(250);
 
     for (let attempt = 0; attempt < 4; attempt++) {
+      const lateCapture = shopeePageCaptures.get(tabId)?.product;
+      if (lateCapture?.price) return lateCapture;
       const [injection] = await chrome.scripting.executeScript({
         target: { tabId },
         world: 'ISOLATED',
         func: () => {
           const parsePrice = (value) => {
-            const match = String(value || '').match(/(?:R\$\s*)?([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2})/);
-            if (!match) return null;
+            const match = String(value || '').match(/(?:R\$\s*)?((?:[0-9]{1,3}(?:\.[0-9]{3})+|\d+),[0-9]{2})/);
+            if (!match) {
+              const decimal = String(value || '').trim();
+              return /^\d+(?:\.\d{1,2})?$/.test(decimal) && Number(decimal) > 0 ? Number(decimal) : null;
+            }
             const number = Number(match[1].replace(/\./g, '').replace(',', '.'));
             return Number.isFinite(number) && number > 0 ? number : null;
           };
@@ -645,11 +664,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse(await getSendHistory());
           return;
         }
-        const active = await chrome.storage.local.get(IN_FLIGHT_KEY);
-        if (active[IN_FLIGHT_KEY]) {
-          throw new Error('Existe um envio em confirmação. Pare a fila e aguarde antes de limpar o histórico.');
-        }
-        await chrome.storage.local.remove([SENT_HISTORY_KEY, DELIVERY_LOG_KEY]);
+        await withSendGuardLock(async () => {
+          const { inFlight } = await readSendGuardState();
+          if (inFlight) throw new Error('Existe um envio em confirmação. Aguarde antes de limpar o histórico.');
+          await chrome.storage.local.remove([DELIVERY_LOG_KEY]);
+        });
         sendResponse({ ok: true });
       } catch (error) {
         sendResponse({ ok: false, error: error?.message || String(error) });
@@ -706,21 +725,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
         if (!items.length) throw new Error('Fila vazia.');
 
-        const execution = await chrome.storage.local.get(['mlRunState', IN_FLIGHT_KEY]);
-        const activeRun = execution.mlRunState?.status === 'running'
-          && Number(execution.mlRunState.startedAt) > Date.now() - RUN_STATE_TTL_MS;
-        if (activeRun || execution[IN_FLIGHT_KEY]) {
-          throw new Error('Já existe uma fila em execução ou confirmação. Pare e aguarde antes de enviar outra fila.');
-        }
+        await withSendGuardLock(async () => {
+          const { inFlight } = await readSendGuardState();
+          const execution = await chrome.storage.local.get(['mlRunState']);
+          const activeRun = execution.mlRunState?.status === 'running'
+            && Number(execution.mlRunState.startedAt) > Date.now() - RUN_STATE_TTL_MS;
+          if (activeRun || inFlight) {
+            throw new Error('Já existe uma fila em execução ou confirmação. Pare e aguarde antes de enviar outra fila.');
+          }
 
-        await chrome.storage.local.set({
-          mlQueue: items,
-          mlDelaySeconds: Math.max(5, Math.min(300, Number(message.delaySeconds) || 30)),
-          mlQueueCreatedAt: Date.now(),
-          mlQueueIndex: 0,
-          mlLastStatus: `Fila recebida: ${items.length} oferta(s).`,
-          mlLastError: '',
-          mlLastStatusAt: Date.now()
+          await chrome.storage.local.set({
+            mlQueue: items,
+            mlDelaySeconds: Math.max(5, Math.min(300, Number(message.delaySeconds) || 30)),
+            mlQueueCreatedAt: Date.now(),
+            mlQueueIndex: 0,
+            mlLastStatus: `Fila recebida: ${items.length} oferta(s).`,
+            mlLastError: '',
+            mlLastStatusAt: Date.now()
+          });
         });
 
         openWhatsApp();

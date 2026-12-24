@@ -1,1 +1,29 @@
 @import "tailwindcss";
+
+.login-shell {min-height:100svh;display:grid;grid-template-columns:1fr 1fr;background:#f6f6ee;padding:clamp(18px,4vw,72px);gap:6vw}
+.login-art {position:relative;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;min-height:530px;padding:clamp(24px,4vw,64px);border-radius:32px;color:#f3f6dc;background:radial-gradient(ellipse at 90% 76%,#58784f,transparent 65%),#173d38}
+.brand {display:flex;align-items:center;gap:10px;font-size:22px;font-weight:750;letter-spacing:-1px}.brand svg {color:#a8d850}
+.offer-art {position:relative;align-self:center;width:min(100%,320px);height:310px}
+.orbit {position:absolute;inset:8% -22%;border:1px solid #99ac84;border-radius:50%;transform:rotate(-40deg)}
+.ticket {position:absolute;inset:8% 17%;border-radius:24px}
+.ticket.back {background:#a7bb8d;transform:rotate(-19deg) translate(-14px,5px)}
+.ticket.front {background:#dff69c;color:#285447;transform:rotate(10deg);display:grid;align-content:center;justify-items:center;gap:13px;box-shadow:0 20px 35px #0d272b44}
+.ticket i {width:64%;height:7px;background:#a6c078;border-radius:6px}.ticket i:last-child {width:44%}
+.stamp,.plane {position:absolute;display:grid;place-items:center;border-radius:50%;padding:16px}
+.stamp {right:2%;bottom:6%;background:#fbb178;color:#563a23}.plane {left:2%;top:4%;background:#f4f3da;color:#285447}
+.partners {display:flex;gap:8px 16px;flex-wrap:wrap;font-size:13px;color:#dce8d6}
+.login-content {max-width:425px;align-self:center;justify-self:center;padding:20px 0;display:grid;gap:18px}
+.login-content h1 {font-family:Georgia,serif;font-size:clamp(43px,5vw,78px);font-weight:normal;letter-spacing:-.055em;line-height:1;color:#173d38;margin:12px 0}
+.login-content>p {line-height:1.6;color:#4e625f;margin-bottom:12px}.login-content button:first-of-type {background:#214d42;box-shadow:none}
+.app-shell>header {background:#193e38;border-color:#30594b;flex-wrap:wrap;box-shadow:none}
+.app-shell>header>div:first-child>div:first-child {background:#daf394;box-shadow:none}.app-shell>header button {background:#254a42;border-color:#497064;color:#f6f8ee}
+.app-shell main>section {min-width:0}.app-shell main>section:first-child {background:#f5f6ef;overflow:auto}
+.app-shell main>section:last-child {background:radial-gradient(ellipse at 80% 10%,#eef2df,transparent 65%),#dce6dd}
+.app-shell main>section h2 {font-family:Georgia,serif;font-size:1.7rem;font-weight:500;color:#214b40;letter-spacing:-.04em}
+.product-tools .bg-blue-600 {background:#235447}.extension-box {background:#e7efde;padding:14px;border:1px solid #cbdaba;border-radius:16px}
+.empty-edit {min-height:270px;max-height:55vh;background:#fafbf6;border:1px dashed #c9d7c6;border-radius:22px}
+.phone {flex-shrink:0;height:min(590px,72vh);min-height:370px}
+@media(max-width:760px){.login-shell {grid-template-columns:1fr;align-content:center;gap:15px}.login-art {min-height:155px;max-height:180px;padding:22px}.offer-art {position:absolute;right:12%;top:-72px;transform:scale(.5);transform-origin:right center}.partners {max-width:60%;font-size:11px}.login-content {width:100%;gap:12px;padding:12px}.login-content>.brand {display:none}.app-shell>header {gap:8px}.app-shell>header button {padding:8px}.app-shell>header>div {flex-wrap:wrap}.phone {height:540px}}
+@media(max-width:760px){.login-art .offer-art{right:-12px;top:-72px;transform:scale(.38)}.login-art .brand,.login-art .partners{position:relative;z-index:1}.review-summary>div{padding:8px}.review-summary p{overflow-wrap:anywhere}.review-summary svg{display:none}}
+@media(max-width:639px){.editor-actions>button:last-child{grid-column:span 2}.editor-actions button{min-width:0}}
+.app-shell main input.text-slate-400,.app-shell main label.text-slate-400,.editor-actions .text-slate-400{color:#475569}
