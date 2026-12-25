@@ -298,3 +298,19 @@ test('CSP de produção não permite unsafe-eval', async () => {
   assert.doesNotMatch(csp, /unsafe-eval/);
   assert.match(csp, /script-src 'self'/);
 });
+
+test('Mercado Livre lê o preço estruturado da oferta sem usar o valor do frete', () => {
+  const markup = '<div itemscope itemtype="https://schema.org/Offer"><meta itemprop="price" content="129.90"><meta itemprop="priceCurrency" content="BRL"></div><aside>Frete <span class="andes-money-amount">9,62</span></aside>';
+  assert.equal(extractProduct(getMarketplace('mercado-livre'), cheerio.load(markup), markup).currentValue, 129.9);
+});
+
+test('perfil social do Mercado Livre preserva a oferta destacada e ignora recomendações', () => {
+  const card = '<ul class="ui-recommendations-list__items-wrapper--single"><li class="poly-card"><a class="poly-component__title">Queijeira com tampa</a><img class="poly-component__picture" src="https://http2.mlstatic.com/queijeira.webp"><s class="poly-price__previous">R$52,90</s><span class="poly-price__amount">R$36,90</span></li></ul>';
+  const related = '<aside><span class="andes-money-amount">44,92</span></aside>';
+  const extract = (markup: string) => extractProduct(getMarketplace('mercado-livre'), cheerio.load(markup), markup);
+  const product = extract(related + card);
+  assert.equal(product.title, 'Queijeira com tampa');
+  assert.equal(product.currentValue, 36.9);
+  assert.equal(product.originalValue, 52.9);
+  assert.equal(extract(card.replace('R$36,90', '') + related).currentValue, null);
+});

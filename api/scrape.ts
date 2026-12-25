@@ -133,8 +133,28 @@ function commonProduct($: CheerioRoot, store: string): ProductData {
 
 function extractMercadoLivre($: CheerioRoot): ProductData {
   const result = commonProduct($, 'Mercado Livre');
+  // O perfil social destaca a oferta do link acima das recomendações.
+  const featured = $('.ui-recommendations-list__items-wrapper--single .poly-card');
+  if (featured.length === 1) {
+    const picture = featured.find('img.poly-component__picture').first();
+    const price = featured.find('.poly-price__amount').first();
+    const previous = featured.find('.poly-price__previous').first();
+    result.title = featured.find('.poly-component__title').first().text().trim();
+    result.image = picture.attr('data-src') || picture.attr('src') || '';
+    result.currentValue = parsePrice(price.text());
+    result.originalValue = parsePrice(previous.text());
+    if (result.originalValue !== null && result.currentValue !== null && result.originalValue <= result.currentValue) result.originalValue = null;
+    return result;
+  }
+
   result.title = text($, ['.ui-pdp-title']) || result.title;
   result.image = attr($, ['.ui-pdp-image'], 'data-zoom') || attr($, ['.ui-pdp-image'], 'src') || result.image;
+
+  const structuredPrice = $('.ui-pdp-price [itemprop="price"][content], [itemtype$="/Offer"] [itemprop="price"][content]').first().attr('content');
+  const currency = $('[itemprop="priceCurrency"][content]').first().attr('content');
+  if (!currency || currency.toUpperCase() === 'BRL') {
+    result.currentValue ??= parsePrice(structuredPrice);
+  }
 
   const prices: Array<{ value: number; previous: boolean }> = [];
   const mainPrices = $('.ui-pdp-price .andes-money-amount, .ui-pdp-price__main-container .andes-money-amount');
@@ -480,7 +500,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (title.length < 8 || !rawImage) {
       throw new Error('Produto incompleto: a loja não forneceu título ou imagem para captura automática.');
     }
-    const requiresManualPrice = marketplace.id === 'shopee' && product.currentValue === null;
+    const requiresManualPrice = (marketplace.id === 'shopee' || marketplace.id === 'mercado-livre') && product.currentValue === null;
     if (product.currentValue === null && !requiresManualPrice) {
       throw new Error('Produto incompleto: a loja não forneceu o preço para captura automática.');
     }
