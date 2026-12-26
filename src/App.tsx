@@ -433,7 +433,8 @@ export default function App() {
       }
     };
 
-    window.addEventListener('load', registerServiceWorker);
+    if (document.readyState === 'complete') registerServiceWorker();
+    else window.addEventListener('load', registerServiceWorker);
 
     const handleBeforeInstall = (e: any) => {
       e.preventDefault();
@@ -501,7 +502,7 @@ export default function App() {
         if (err?.code === 'auth/unauthorized-domain') {
           setLoginError(`O domínio ${currentDomain} ainda não está autorizado no Firebase.`);
         } else if (err?.code === 'auth/internal-error') {
-          setLoginError('O redirecionamento foi bloqueado pelo navegador. Use o botão Entrar com Google para abrir a janela segura de login.');
+          setLoginError('O Firebase não conseguiu concluir o redirecionamento (auth/internal-error).');
         } else {
           setLoginError(`Não foi possível concluir o login: ${err?.code || err?.message || 'erro desconhecido'}.`);
         }

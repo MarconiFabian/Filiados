@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ofertas-pro-v2';
+const CACHE_NAME = 'ofertas-pro-v3';
 const ASSETS = [
   '/',
   '/index.html',
@@ -24,7 +24,8 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  const pathname = new URL(event.request.url).pathname;
+  const { origin, pathname } = new URL(event.request.url);
+  if (origin !== self.location.origin) return;
   if (event.request.method !== 'GET' || pathname.startsWith('/api/') || pathname.startsWith('/__/')) return;
 
   if (event.request.mode === 'navigate') {
@@ -37,7 +38,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(event.request).then((response) => {
       return response || fetch(event.request).then((networkResponse) => {
-        if (networkResponse.ok && new URL(event.request.url).origin === self.location.origin) {
+        if (networkResponse.ok) {
           const copy = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }

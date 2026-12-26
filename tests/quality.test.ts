@@ -314,3 +314,14 @@ test('perfil social do Mercado Livre preserva a oferta destacada e ignora recome
   assert.equal(product.originalValue, 52.9);
   assert.equal(extract(card.replace('R$36,90', '') + related).currentValue, null);
 });
+
+test('service worker deixa scripts do Google e rotas de autenticação a cargo do navegador', async () => {
+  const origin = 'https://filiados-phi.vercel.app';
+  const listeners = new Map();
+  runInNewContext(await readFile('public/sw.js', 'utf8'), {
+    URL, self: { location: { origin }, addEventListener: (name: string, fn: Function) => listeners.set(name, fn) },
+  });
+  for (const url of ['https://apis.google.com/js/api.js', 'https://accounts.google.com/', origin + '/__/auth/iframe', origin + '/api/scrape']) {
+    listeners.get('fetch')({ request: { method: 'GET', url }, respondWith() { assert.fail('Login interceptado'); } });
+  }
+});
