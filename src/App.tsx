@@ -1187,7 +1187,24 @@ export default function App() {
         if (!blob.size || !['jpeg', 'png', 'webp', 'gif', 'avif'].includes(extension) || !blob.type.startsWith('image/')) {
           throw new Error('Formato de imagem incompatível.');
         }
-        const photo = new File([blob], `oferta.${extension}`, { type: blob.type });
+        let png = blob;
+        if (blob.type !== 'image/png') {
+          const bitmap = await createImageBitmap(blob);
+          const canvas = document.createElement('canvas');
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          try {
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('Conversão de imagem indisponível.');
+            context.drawImage(bitmap, 0, 0);
+            png = await new Promise<Blob>((resolve, reject) => {
+              canvas.toBlob(value => value ? resolve(value) : reject(new Error('Não foi possível converter a foto.')), 'image/png');
+            });
+          } finally {
+            bitmap.close();
+          }
+        }
+        const photo = new File([png], 'oferta.png', { type: 'image/png' });
         if (!navigator.canShare({ files: [photo] })) throw new Error('Compartilhamento de arquivos indisponível.');
         if (!controller.signal.aborted) setSharePhoto(photo);
       } catch {
