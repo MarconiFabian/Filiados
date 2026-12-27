@@ -1606,6 +1606,7 @@ export default function App() {
                     <div className="flex flex-wrap gap-2">
                       <button type="button" onClick={() => void handleDownloadImage(singleOffer)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Baixar foto</button>
                       <button type="button" onClick={() => void handleCopy(singleOffer)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">{isCopied ? 'Legenda copiada' : 'Copiar legenda'}</button>
+                      <a href="whatsapp://send" className="rounded-lg px-3 py-2 text-sm font-bold text-emerald-800 underline">WhatsApp instalado</a>
                       <a href="https://web.whatsapp.com/" target="_blank" rel="noopener noreferrer" className="rounded-lg px-3 py-2 text-sm font-bold text-emerald-800 underline">Abrir WhatsApp Web</a>
                     </div>
                   </div>
@@ -1616,7 +1617,7 @@ export default function App() {
                 <button type="button" onClick={() => setIsReviewOpen(false)} disabled={isQueueSending} className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Voltar e corrigir</button>
                 <button type="button" onClick={confirmPublication} disabled={isQueueSending} className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-black text-white shadow-lg shadow-emerald-200 hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60">
                   {isQueueSending ? <RefreshCw size={18} className="animate-spin" /> : <Send size={18} />}
-                  {isQueueSending ? 'Enviando fila...' : singleOffer ? 'Enviar pela extensão' : 'Confirmar e abrir WhatsApp'}
+                  {isQueueSending ? 'Enviando fila...' : singleOffer ? 'Enviar pela extensão (Web)' : 'Confirmar e abrir WhatsApp'}
                 </button>
               </div>
             </motion.div>
