@@ -166,6 +166,7 @@ interface GlobalSettings {
   defaultCoupon: string;
   affiliateId: string;
   labelOriginalPrice: string;
+  hideOriginalPriceByDefault: boolean;
   labelPrice: string;
   labelCoupon: string;
   labelGroupLink: string;
@@ -399,6 +400,7 @@ export default function App() {
     defaultCoupon: '',
     affiliateId: '',
     labelOriginalPrice: 'De:',
+    hideOriginalPriceByDefault: false,
     labelPrice: 'por',
     labelCoupon: 'Cupom:',
     labelGroupLink: 'Link do Grupo:',
@@ -539,6 +541,7 @@ export default function App() {
           defaultCoupon: data.defaultCoupon || '',
           affiliateId: data.affiliateId || '',
           labelOriginalPrice: data.labelOriginalPrice ?? 'De:',
+          hideOriginalPriceByDefault: data.hideOriginalPriceByDefault === true,
           labelPrice: data.labelPrice ?? 'por',
           labelCoupon: data.labelCoupon ?? 'Cupom:',
           labelGroupLink: data.labelGroupLink ?? 'Link do Grupo:',
@@ -1023,6 +1026,9 @@ export default function App() {
     return productLabel;
   };
 
+  const showsOriginalPrice = (id: string) =>
+    !(hideOriginalPrices[id] ?? globalSettings.hideOriginalPriceByDefault);
+
   const formatText = (p: Product) => {
     const formatPrice = (price: string | number) => formatCurrency(price);
     const marketplace = resolveProductMarketplace(p);
@@ -1041,7 +1047,7 @@ export default function App() {
       `${globalSettings.showEmojiTitle ? globalSettings.emojiTitle + ' ' : ''}*${cleanTitle}*`,
       `_Site Oficial ${p.store || marketplace.name}_`,
       ``,
-      p.originalPrice && !hideOriginalPrices[p.id] ? `${globalSettings.showEmojiPriceOriginal ? globalSettings.emojiPriceOriginal + ' ' : ''}${getEffectiveLabel(p.labelOriginalPrice, globalSettings.labelOriginalPrice)} ~${formatPrice(p.originalPrice)}~` : null,
+      p.originalPrice && showsOriginalPrice(p.id) ? `${globalSettings.showEmojiPriceOriginal ? globalSettings.emojiPriceOriginal + ' ' : ''}${getEffectiveLabel(p.labelOriginalPrice, globalSettings.labelOriginalPrice)} ~${formatPrice(p.originalPrice)}~` : null,
       `${globalSettings.showEmojiPrice ? globalSettings.emojiPrice + ' ' : ''}${getEffectiveLabel(p.labelPrice, globalSettings.labelPrice)} *${formatPrice(p.price)}*`,
       p.coupon ? `${globalSettings.showEmojiCoupon ? globalSettings.emojiCoupon + ' ' : ''}${getEffectiveLabel(p.labelCoupon, globalSettings.labelCoupon)} *${p.coupon}*` : null,
       ``,
@@ -1323,7 +1329,7 @@ export default function App() {
       const store = detectMarketplaceUrl(product.link);
       return !product.title?.trim() || !store || store.id !== resolveProductMarketplace(product).id
         || /\s/.test(product.link.trim()) || price === null || price <= 0
-        || (!hideOriginalPrices[product.id] && !!product.originalPrice?.trim() && !parseCurrencyValue(product.originalPrice));
+        || (showsOriginalPrice(product.id) && !!product.originalPrice?.trim() && !parseCurrencyValue(product.originalPrice));
     });
     const missingImage = items.filter((product) => !/^https:\/\//i.test(product.image || ''));
     return { invalid, missingImage };
@@ -1874,6 +1880,12 @@ export default function App() {
                   />
                 </div>
 
+                <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                  <input type="checkbox" checked={globalSettings.hideOriginalPriceByDefault}
+                    onChange={(event) => setGlobalSettings(previous => ({ ...previous, hideOriginalPriceByDefault: event.target.checked }))} />
+                  Não mostrar “De:” automaticamente
+                </label>
+
                 <div className="space-y-1.5">
                   <label className="text-[10px] font-black text-slate-500 uppercase tracking-tight">Rótulo: Preço Original</label>
                   <input 
@@ -2260,6 +2272,14 @@ export default function App() {
                   placeholder="Cole aqui o link da oferta"
                   className="w-full rounded-xl border border-slate-300 bg-slate-50 p-3.5 text-sm font-medium outline-none transition-all placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-100"
                 />
+                <label className="mt-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
+                  <input type="checkbox" checked={globalSettings.hideOriginalPriceByDefault} onChange={(event) => {
+                    const hideOriginalPriceByDefault = event.target.checked;
+                    void setDoc(doc(db, 'users', user.uid), { hideOriginalPriceByDefault }, { merge: true })
+                      .catch(() => toast.error('Não foi possível salvar a opção do preço anterior.'));
+                  }} />
+                  Não mostrar “De:” automaticamente
+                </label>
                 <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Marketplaces aceitos">
                   {MARKETPLACES.map((marketplace) => (
                     <span key={marketplace.id} className="rounded-full border border-slate-200 bg-white px-2 py-1 text-[9px] font-black uppercase tracking-wide text-slate-600">
@@ -2675,7 +2695,7 @@ export default function App() {
                     className="text-[10px] font-black text-slate-500 uppercase tracking-tight bg-transparent border-none p-0 focus:ring-0 focus:outline-none w-full"
                   />
                   <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-                    <input type="checkbox" checked={!hideOriginalPrices[localProduct.id]} onChange={(event) => void toggleOriginalPrice(localProduct.id, event.target.checked)} />
+                    <input type="checkbox" checked={showsOriginalPrice(localProduct.id)} onChange={(event) => void toggleOriginalPrice(localProduct.id, event.target.checked)} />
                     Mostrar De:
                   </label>
                   <div className="relative">
@@ -2946,7 +2966,7 @@ export default function App() {
                       {localProduct.title}
                     </p>
                     <p className="text-[12px] italic text-slate-400 font-serif">Site Oficial {localProduct.store || resolveProductMarketplace(localProduct).name}</p>
-                    {localProduct.originalPrice && !hideOriginalPrices[localProduct.id] && (
+                    {localProduct.originalPrice && showsOriginalPrice(localProduct.id) && (
                       <p className="text-[12px] text-slate-400">
                         {globalSettings.showEmojiPriceOriginal ? globalSettings.emojiPriceOriginal + ' ' : ''}
                         {getEffectiveLabel(localProduct.labelOriginalPrice, globalSettings.labelOriginalPrice)} <span className="line-through">{localProduct.originalPrice.startsWith('R$') ? localProduct.originalPrice : `R$ ${localProduct.originalPrice}`}</span>
