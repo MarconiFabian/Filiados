@@ -1169,6 +1169,36 @@ export default function App() {
   const [bulkInput, setBulkInput] = useState('');
   const [isReviewOpen, setIsReviewOpen] = useState(false);
   const [singleOffer, setSingleOffer] = useState<Product | null>(null);
+  const [sharePhoto, setSharePhoto] = useState<File | null>(null);
+  const [shareUnavailable, setShareUnavailable] = useState(false);
+
+  useEffect(() => {
+    if (!isReviewOpen || !singleOffer || !navigator.share || !navigator.canShare) return;
+    const controller = new AbortController();
+    const loadPhoto = async () => {
+      try {
+        const response = await fetch(`/api/proxy-image?url=${encodeURIComponent(singleOffer.image)}`, {
+          headers: await getApiAuthHeaders(),
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Imagem indisponível.');
+        const blob = await response.blob();
+        const extension = blob.type.toLowerCase().split('/')[1];
+        if (!blob.size || !['jpeg', 'png', 'webp', 'gif', 'avif'].includes(extension) || !blob.type.startsWith('image/')) {
+          throw new Error('Formato de imagem incompatível.');
+        }
+        const photo = new File([blob], `oferta.${extension}`, { type: blob.type });
+        if (!navigator.canShare({ files: [photo] })) throw new Error('Compartilhamento de arquivos indisponível.');
+        if (!controller.signal.aborted) setSharePhoto(photo);
+      } catch {
+        if (!controller.signal.aborted) setShareUnavailable(true);
+      }
+    };
+
+    // A foto precisa estar pronta quando o clique liberar o menu nativo.
+    void loadPhoto();
+    return () => controller.abort();
+  }, [isReviewOpen, singleOffer]);
   const [isDiagnosticOpen, setIsDiagnosticOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isQueueSending, setIsQueueSending] = useState(false);
@@ -1243,8 +1273,20 @@ export default function App() {
       return;
     }
     setPublicationError('');
+    setSharePhoto(null);
+    setShareUnavailable(false);
     setSingleOffer(localProduct);
     setIsReviewOpen(true);
+  };
+
+  const shareOffer = async () => {
+    if (!singleOffer || !sharePhoto) return;
+    try {
+      await navigator.share({ files: [sharePhoto], text: formatText(singleOffer) });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      toast.error('O menu de compartilhamento não abriu. Você pode baixar a foto e copiar a legenda.');
+    }
   };
 
   const openPublicationReview = () => {
@@ -1602,6 +1644,14 @@ export default function App() {
                 {singleOffer && (
                   <div className="mx-auto max-w-sm space-y-3 rounded-xl border border-slate-200 p-3">
                     {publicationError && <p role="alert" className="text-sm font-semibold text-red-700">{publicationError}</p>}
+                    {navigator.share && navigator.canShare && !shareUnavailable ? (
+                      <button type="button" onClick={() => void shareOffer()} disabled={!sharePhoto}
+                        className="w-full rounded-lg bg-emerald-700 px-3 py-2.5 text-sm font-bold text-white disabled:opacity-60">
+                        {sharePhoto ? 'Compartilhar foto e legenda' : 'Preparando foto…'}
+                      </button>
+                    ) : (
+                      <p className="text-sm text-slate-700">Compartilhamento direto indisponível nesta janela.</p>
+                    )}
                     <p className="text-sm text-slate-700">Para enviar manualmente, anexe a foto no WhatsApp e cole o texto no campo da legenda antes de enviar.</p>
                     <div className="flex flex-wrap gap-2">
                       <button type="button" onClick={() => void handleDownloadImage(singleOffer)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Baixar foto</button>
