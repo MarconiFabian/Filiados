@@ -94,6 +94,24 @@ function ProductImage({ src, alt, className }: { src: string; alt: string; class
   return <img src={src} alt={alt} className={className} onError={() => setFailed(src)} />;
 }
 
+async function asPng(blob: Blob): Promise<Blob> {
+  if (blob.type === 'image/png') return blob;
+  const bitmap = await createImageBitmap(blob);
+  const canvas = document.createElement('canvas');
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  try {
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Conversão de imagem indisponível.');
+    context.drawImage(bitmap, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(value => value ? resolve(value) : reject(new Error('Não foi possível converter a foto.')), 'image/png');
+    });
+  } finally {
+    bitmap.close();
+  }
+}
+
 function parseCurrencyValue(value: string | number): number | null {
   if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : null;
   let normalized = String(value ?? '').trim().replace(/^R\$\s*/i, '');
@@ -1080,7 +1098,7 @@ export default function App() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `produto-${product.id}.png`;
+      a.download = `produto-${product.id}.${blob.type.split('/')[1] || 'png'}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1090,54 +1108,20 @@ export default function App() {
     }
   };
 
-  const copyImageToClipboard = async () => {
-    if (!localProduct?.image) return;
-    
+  const copyImageToClipboard = async (product: Product | null, preparedPhoto?: File | null) => {
+    if (!product?.image) return;
     try {
-      toast.loading("Copiando imagem...", { id: 'copy-img-toast' });
-      const proxiedUrl = `/api/proxy-image?url=${encodeURIComponent(localProduct.image)}`;
-      const response = await fetch(proxiedUrl, { headers: await getApiAuthHeaders() });
-      if (!response.ok) throw new Error("Erro na imagem");
-      const blob = await response.blob();
-
-      const img = new Image();
-      const imageUrl = URL.createObjectURL(blob);
-      
-      await new Promise((resolve, reject) => {
-        img.onload = async () => {
-          try {
-            const canvas = document.createElement('canvas');
-            canvas.width = img.width;
-            canvas.height = img.height;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) throw new Error("Falha no Canvas");
-            
-            ctx.drawImage(img, 0, 0);
-            canvas.toBlob(async (pngBlob) => {
-              if (pngBlob) {
-                try {
-                  await navigator.clipboard.write([
-                    new ClipboardItem({ 'image/png': pngBlob })
-                  ]);
-                  toast.success("Imagem copiada com sucesso!", { id: 'copy-img-toast' });
-                  resolve(true);
-                } catch (clipErr) {
-                  reject(clipErr);
-                }
-              } else {
-                reject(new Error("Falha ao gerar blob"));
-              }
-            }, 'image/png');
-          } catch (e) { reject(e); }
-        };
-        img.onerror = () => reject(new Error("Erro ao carregar imagem"));
-        img.src = imageUrl;
-      });
-      
-      URL.revokeObjectURL(imageUrl);
-    } catch (err) {
-      console.error(err);
-      toast.error("Erro ao copiar imagem.", { id: 'copy-img-toast' });
+      const png = preparedPhoto || (async () => {
+        const response = await fetch(`/api/proxy-image?url=${encodeURIComponent(product.image)}`, {
+          headers: await getApiAuthHeaders(),
+        });
+        if (!response.ok) throw new Error('Imagem indisponível.');
+        return asPng(await response.blob());
+      })();
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      toast.success('Foto copiada. Cole na conversa e preencha a legenda antes de enviar.');
+    } catch {
+      toast.error('Não foi possível copiar a foto. Use Baixar foto.');
     }
   };
 
@@ -1187,23 +1171,7 @@ export default function App() {
         if (!blob.size || !['jpeg', 'png', 'webp', 'gif', 'avif'].includes(extension) || !blob.type.startsWith('image/')) {
           throw new Error('Formato de imagem incompatível.');
         }
-        let png = blob;
-        if (blob.type !== 'image/png') {
-          const bitmap = await createImageBitmap(blob);
-          const canvas = document.createElement('canvas');
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
-          try {
-            const context = canvas.getContext('2d');
-            if (!context) throw new Error('Conversão de imagem indisponível.');
-            context.drawImage(bitmap, 0, 0);
-            png = await new Promise<Blob>((resolve, reject) => {
-              canvas.toBlob(value => value ? resolve(value) : reject(new Error('Não foi possível converter a foto.')), 'image/png');
-            });
-          } finally {
-            bitmap.close();
-          }
-        }
+        const png = await asPng(blob);
         const photo = new File([png], 'oferta.png', { type: 'image/png' });
         if (!navigator.canShare({ files: [photo] })) throw new Error('Compartilhamento de arquivos indisponível.');
         if (!controller.signal.aborted) setSharePhoto(photo);
@@ -1664,13 +1632,14 @@ export default function App() {
                     {navigator.share && navigator.canShare && !shareUnavailable ? (
                       <button type="button" onClick={() => void shareOffer()} disabled={!sharePhoto}
                         className="w-full rounded-lg bg-emerald-700 px-3 py-2.5 text-sm font-bold text-white disabled:opacity-60">
-                        {sharePhoto ? 'Compartilhar foto e legenda' : 'Preparando foto…'}
+                        {sharePhoto ? 'Compartilhar pelo Windows' : 'Preparando foto…'}
                       </button>
                     ) : (
                       <p className="text-sm text-slate-700">Compartilhamento direto indisponível nesta janela.</p>
                     )}
-                    <p className="text-sm text-slate-700">Para enviar manualmente, anexe a foto no WhatsApp e cole o texto no campo da legenda antes de enviar.</p>
+                    <p className="text-sm text-slate-700">Para enviar em uma só mensagem, copie ou anexe a foto primeiro. Com a prévia aberta no WhatsApp, copie a legenda e cole no campo da foto. O compartilhamento pelo Windows pode separar a foto e o texto.</p>
                     <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => void copyImageToClipboard(singleOffer, sharePhoto)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Copiar foto</button>
                       <button type="button" onClick={() => void handleDownloadImage(singleOffer)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Baixar foto</button>
                       <button type="button" onClick={() => void handleCopy(singleOffer)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">{isCopied ? 'Legenda copiada' : 'Copiar legenda'}</button>
                       <a href="whatsapp://send" className="rounded-lg px-3 py-2 text-sm font-bold text-emerald-800 underline">WhatsApp instalado</a>
@@ -2841,7 +2810,7 @@ export default function App() {
                   <span className="text-[10px] font-black uppercase text-slate-400 group-hover:text-slate-900 leading-tight text-center">Baixar Imagem</span>
                 </button>
                 <button 
-                  onClick={copyImageToClipboard}
+                  onClick={() => void copyImageToClipboard(localProduct)}
                   className="flex-1 flex flex-col items-center gap-1.5 p-4 border border-slate-200 rounded-xl hover:bg-slate-50 transition-all group"
                 >
                   <Copy size={20} className="text-slate-400 group-hover:text-blue-500" />
