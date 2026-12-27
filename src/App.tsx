@@ -2287,7 +2287,7 @@ export default function App() {
             </details>
 
             <div className="extension-box">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-[11px] font-black uppercase tracking-wider text-emerald-900">ML Afiliados Sender</p>
                   <p className="mt-1 text-[10px] font-bold text-emerald-700">Chrome · v1.0.15</p>
@@ -2411,7 +2411,7 @@ export default function App() {
                 </div>
 
                 <div className="product-list flex flex-col pt-2">
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <div className="flex items-center gap-2">
                   <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Fila ({filteredProducts.length})</h3>
                   <button type="button" disabled={!products.length || isDeletingProducts}
@@ -2538,8 +2538,8 @@ export default function App() {
                               Super
                             </span>
                           )}
-                          <p className={cn("text-[11px] font-bold truncate", selectedProductId === p.id ? "text-blue-600" : "text-slate-800")}>{p.title}</p>
                         </div>
+                        <p className={cn("line-clamp-2 text-[11px] font-bold", selectedProductId === p.id ? "text-blue-700" : "text-slate-800")}>{p.title}</p>
                         <p className={cn("text-[10px] font-medium", parseCurrencyValue(p.price) ? "text-slate-500" : "text-amber-700")}>
                           {parseCurrencyValue(p.price) ? formatCurrency(p.price) : 'Preço pendente'}
                         </p>
@@ -2801,7 +2801,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="editor-actions pt-6 grid grid-cols-2 gap-3 border-t border-slate-100 sm:flex">
+              <div className="editor-actions pt-6 grid grid-cols-2 gap-3 border-t border-slate-100 xl:flex">
                 <button 
                   onClick={() => void handleDownloadImage(localProduct)}
                   className="flex-1 flex flex-col items-center gap-1.5 p-4 border border-slate-200 rounded-xl hover:bg-slate-50 transition-all group"
@@ -2855,20 +2855,20 @@ export default function App() {
           "col-span-12 min-h-0 flex-col items-center overflow-y-auto bg-slate-200 p-5 lg:col-span-4 lg:flex lg:p-8 custom-scrollbar",
           activeWorkspace === 'preview' ? "flex" : "hidden"
         )} aria-label="Prévia do anúncio no WhatsApp">
-          <div className="mb-5 flex w-full max-w-[380px] items-center justify-between lg:hidden">
+          <div className="mb-4 flex w-full max-w-[44rem] items-center justify-between gap-3">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">Etapa 3</p>
               <h2 className="text-xl font-black text-slate-950">Prévia no WhatsApp</h2>
             </div>
-            <button type="button" onClick={() => setActiveWorkspace('editor')} className="rounded-xl bg-white px-3 py-2 text-sm font-bold text-slate-700 shadow-sm">Voltar ao editor</button>
+            <button type="button" onClick={() => setActiveWorkspace('editor')} className="rounded-xl bg-white px-3 py-2 text-sm font-bold text-slate-700 shadow-sm lg:hidden">Voltar ao editor</button>
           </div>
-          <div className="phone relative my-auto flex h-[600px] w-full max-w-[340px] flex-col overflow-hidden rounded-[40px] border-[10px] border-slate-900 bg-[#E5DDD5] shadow-2xl">
+          <div className="flex w-full max-w-[44rem] shrink-0 flex-col overflow-hidden rounded-2xl border border-emerald-900/20 bg-[#E5DDD5] shadow-lg">
             {/* WhatsApp Header */}
             <div className="bg-[#075E54] p-4 flex items-center gap-3 shrink-0">
                <div className="w-10 h-10 rounded-full bg-slate-300 overflow-hidden flex items-center justify-center text-xl"><ShoppingBag size={20} /></div>
                <div className="flex-1 min-w-0">
-                 <p className="text-white text-sm font-bold truncate">Grupo de ofertas</p>
-                 <p className="text-white/60 text-[10px] font-medium">Prévia do WhatsApp</p>
+                 <p className="text-white text-base font-bold truncate">Grupo de ofertas</p>
+                 <p className="text-white/80 text-sm font-medium">Prévia do WhatsApp</p>
                </div>
                <div className="flex gap-2">
                  <div className="w-1 h-1 bg-white/50 rounded-full" />
@@ -2878,7 +2878,7 @@ export default function App() {
             </div>
             
             {/* Chat Area */}
-            <div className="flex-1 p-4 pb-12 overflow-y-auto space-y-4">
+            <div className="p-3 sm:p-4">
               {localProduct ? (
                 <div className={cn(
                   "p-2 animate-in fade-in slide-in-from-bottom-4 duration-300 transition-all relative overflow-hidden",
@@ -2909,38 +2909,38 @@ export default function App() {
                   )}
                   {localProduct.image ? (
                     <div className={cn(
-                      "w-full aspect-square bg-slate-50 mb-3 overflow-hidden border border-slate-100 flex items-center justify-center p-2 transition-all",
+                      "w-full min-h-24 bg-slate-50 mb-3 overflow-hidden border border-slate-100 flex items-center justify-center",
                       globalSettings.cardStyle === 'classic' && "rounded-md",
                       globalSettings.cardStyle === 'modern' && "rounded-xl",
                       globalSettings.cardStyle === 'soft' && "rounded-[24px]",
                       globalSettings.cardStyle === 'glass' && "rounded-xl"
                     )}>
-                       <ProductImage src={localProduct.image} className="w-full h-full object-contain" alt={localProduct.title} />
+                       <ProductImage src={localProduct.image} className="mx-auto block min-h-24 w-full max-h-[55dvh] object-contain" alt={localProduct.title} />
                     </div>
                   ) : (
                     <div className="w-full aspect-square bg-slate-50 rounded-xl mb-3 border border-dashed border-slate-200 flex items-center justify-center">
                        <ImageIcon size={32} className="text-slate-300" />
                     </div>
                   )}
-                  <div className="p-1 space-y-1 text-slate-800 leading-tight">
-                    <p className="text-[13px] font-bold">
+                  <div className="p-2 space-y-1 text-base text-slate-800 leading-snug">
+                    <p className="text-lg font-bold">
                       {globalSettings.showEmojiTitle ? globalSettings.emojiTitle + ' ' : ''}
                       {localProduct.title}
                     </p>
-                    <p className="text-[12px] italic text-slate-400 font-serif">Site Oficial {localProduct.store || resolveProductMarketplace(localProduct).name}</p>
+                    <p className="text-sm italic text-slate-600 font-serif">Site Oficial {localProduct.store || resolveProductMarketplace(localProduct).name}</p>
                     {localProduct.originalPrice && showsOriginalPrice(localProduct.id) && (
-                      <p className="text-[12px] text-slate-400">
+                      <p className="text-base text-slate-600">
                         {globalSettings.showEmojiPriceOriginal ? globalSettings.emojiPriceOriginal + ' ' : ''}
                         {getEffectiveLabel(localProduct.labelOriginalPrice, globalSettings.labelOriginalPrice)} <span className="line-through">{localProduct.originalPrice.startsWith('R$') ? localProduct.originalPrice : `R$ ${localProduct.originalPrice}`}</span>
                       </p>
                     )}
                     <div className="h-2" />
-                    <p className="text-[13px]">
+                    <p className="text-base">
                       {globalSettings.showEmojiPrice ? globalSettings.emojiPrice + ' ' : ''}
                       {getEffectiveLabel(localProduct.labelPrice, globalSettings.labelPrice)} <span className="font-bold">{parseCurrencyValue(localProduct.price) ? (localProduct.price.startsWith('R$') ? localProduct.price : `R$ ${localProduct.price}`) : 'Informe o preço'}</span>
                     </p>
                     {localProduct.coupon && (
-                      <p className="text-[13px]">
+                      <p className="text-base">
                         {globalSettings.showEmojiCoupon ? globalSettings.emojiCoupon + ' ' : ''}
                         {getEffectiveLabel(localProduct.labelCoupon, globalSettings.labelCoupon)} <span className={cn(
                           "font-bold underline decoration-2",
@@ -2957,7 +2957,7 @@ export default function App() {
                       <>
                         <div className="h-2" />
                         <p className={cn(
-                          "text-[13px] underline truncate",
+                          "text-base underline break-all",
                           globalSettings.themeColor === 'blue' && "text-blue-600",
                           globalSettings.themeColor === 'emerald' && "text-emerald-600",
                           globalSettings.themeColor === 'pink' && "text-pink-600",
@@ -2971,9 +2971,9 @@ export default function App() {
                       </>
                     )}
                     <div className="h-3" />
-                    <p className="text-[11px] font-black text-slate-400 uppercase tracking-tighter">{getEffectiveLabel(localProduct.labelGroupLink, globalSettings.labelGroupLink)}</p>
+                    <p className="text-sm font-bold text-slate-600 uppercase tracking-tighter">{getEffectiveLabel(localProduct.labelGroupLink, globalSettings.labelGroupLink)}</p>
                     <p className={cn(
-                      "text-[11px] underline truncate",
+                      "text-sm underline break-all",
                       globalSettings.themeColor === 'blue' && "text-blue-600",
                       globalSettings.themeColor === 'emerald' && "text-emerald-600",
                       globalSettings.themeColor === 'pink' && "text-pink-600",
@@ -3006,13 +3006,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Bottom Bar */}
-            <div className="bg-slate-100 p-3 flex gap-2 items-center border-t border-slate-200 mt-auto shrink-0">
-               <div className="flex-1 h-9 bg-white rounded-full border border-slate-200"></div>
-               <div className="w-9 h-9 rounded-full bg-[#128C7E] flex items-center justify-center text-white">
-                 <Send size={16} className="fill-white translate-x-0.5" />
-               </div>
-            </div>
           </div>
         </section>
       </main>
@@ -3033,13 +3026,13 @@ export default function App() {
 
       {/* Global CSS for scrollbar */}
       <style>{`
-        .app-shell [class~="text-[8px]"] { font-size: 0.625rem !important; line-height: 1.35 !important; }
-        .app-shell [class~="text-[9px]"] { font-size: 0.6875rem !important; line-height: 1.4 !important; }
-        .app-shell [class~="text-[10px]"] { font-size: 0.75rem !important; line-height: 1.45 !important; }
-        .app-shell [class~="text-[11px]"] { font-size: 0.8125rem !important; line-height: 1.45 !important; }
+        .app-shell [class~="text-[8px]"] { font-size: 0.75rem !important; line-height: 1.35 !important; }
+        .app-shell [class~="text-[9px]"] { font-size: 0.8125rem !important; line-height: 1.4 !important; }
+        .app-shell [class~="text-[10px]"] { font-size: 0.875rem !important; line-height: 1.45 !important; }
+        .app-shell [class~="text-[11px]"] { font-size: 0.875rem !important; line-height: 1.45 !important; }
         .app-shell input,
         .app-shell textarea,
-        .app-shell select { font-size: 0.875rem !important; }
+        .app-shell select { font-size: 1rem !important; }
         .app-shell button:focus-visible,
         .app-shell a:focus-visible,
         .login-shell button:focus-visible {
