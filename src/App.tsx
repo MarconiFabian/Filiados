@@ -1056,10 +1056,10 @@ export default function App() {
     return lines.join('\n');
   };
 
-  const handleCopy = async () => {
-    if (!localProduct || !canPublish(localProduct)) return;
+  const handleCopy = async (product: Product | null) => {
+    if (!product || !canPublish(product)) return;
     try {
-      await navigator.clipboard.writeText(formatText(localProduct));
+      await navigator.clipboard.writeText(formatText(product));
     } catch {
       toast.error('Não foi possível copiar. Verifique a permissão do navegador.');
       return;
@@ -1068,10 +1068,10 @@ export default function App() {
     setTimeout(() => setIsCopied(false), 2000);
   };
 
-  const handleDownloadImage = async () => {
-    if (!localProduct?.image) return;
+  const handleDownloadImage = async (product: Product | null) => {
+    if (!product?.image) return;
     try {
-      const proxiedUrl = `/api/proxy-image?url=${encodeURIComponent(localProduct.image)}`;
+      const proxiedUrl = `/api/proxy-image?url=${encodeURIComponent(product.image)}`;
       const response = await fetch(proxiedUrl, { headers: await getApiAuthHeaders() });
       if (!response.ok) throw new Error(`Imagem indisponível (${response.status}).`);
       const contentType = response.headers.get('content-type') || '';
@@ -1080,13 +1080,13 @@ export default function App() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `produto-${localProduct.id}.png`;
+      a.download = `produto-${product.id}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      window.open(localProduct.image, '_blank');
+      window.open(product.image, '_blank');
     }
   };
 
@@ -1172,6 +1172,7 @@ export default function App() {
   const [isDiagnosticOpen, setIsDiagnosticOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isQueueSending, setIsQueueSending] = useState(false);
+  const [publicationError, setPublicationError] = useState('');
   const [isDiagnosticLoading, setIsDiagnosticLoading] = useState(false);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
   const [diagnostic, setDiagnostic] = useState<DiagnosticSnapshot | null>(null);
@@ -1201,7 +1202,7 @@ export default function App() {
     };
     const timeout = window.setTimeout(() => {
       cleanup();
-      reject(new Error(`Extensão não encontrada. Instale ou atualize para a versão ${REQUIRED_EXTENSION_VERSION}.`));
+      reject(new Error(`A extensão não respondeu nesta janela. Abra o Afiliados Pro no Chrome com a extensão ${REQUIRED_EXTENSION_VERSION} ativada e recarregue a página.`));
     }, timeoutMs);
     window.addEventListener('message', onMessage);
     window.postMessage({
@@ -1241,6 +1242,7 @@ export default function App() {
       toast.error('Esta oferta precisa de uma foto para enviar como anúncio.');
       return;
     }
+    setPublicationError('');
     setSingleOffer(localProduct);
     setIsReviewOpen(true);
   };
@@ -1256,6 +1258,7 @@ export default function App() {
       toast.error(`Corrija título, preço e link de ${invalid.length} produto(s) antes de publicar.`);
       return;
     }
+    setPublicationError('');
     setSingleOffer(null);
     setIsReviewOpen(true);
   };
@@ -1269,6 +1272,7 @@ export default function App() {
       return;
     }
 
+    setPublicationError('');
     setIsQueueSending(true);
     try {
       const response = await requestExtensionBridge('ML_QUEUE_TO_EXTENSION', 'ML_EXTENSION_ACK', {
@@ -1290,7 +1294,9 @@ export default function App() {
       setIsReviewOpen(false);
       toast.success(`${response.count} oferta(s) conferidas e enviadas para a extensão. Agora escolha o grupo no WhatsApp.`, { duration: 6000 });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Não foi possível enviar a fila.');
+      const message = error instanceof Error ? error.message : 'Não foi possível enviar a fila.';
+      if (singleOffer) setPublicationError(message);
+      else toast.error(message);
     } finally {
       setIsQueueSending(false);
     }
@@ -1593,13 +1599,24 @@ export default function App() {
                     </article>
                   );
                 })}
+                {singleOffer && (
+                  <div className="mx-auto max-w-sm space-y-3 rounded-xl border border-slate-200 p-3">
+                    {publicationError && <p role="alert" className="text-sm font-semibold text-red-700">{publicationError}</p>}
+                    <p className="text-sm text-slate-700">Para enviar manualmente, anexe a foto no WhatsApp e cole o texto no campo da legenda antes de enviar.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => void handleDownloadImage(singleOffer)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Baixar foto</button>
+                      <button type="button" onClick={() => void handleCopy(singleOffer)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">{isCopied ? 'Legenda copiada' : 'Copiar legenda'}</button>
+                      <a href="https://web.whatsapp.com/" target="_blank" rel="noopener noreferrer" className="rounded-lg px-3 py-2 text-sm font-bold text-emerald-800 underline">Abrir WhatsApp Web</a>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col-reverse gap-3 border-t border-slate-200 bg-white p-4 sm:flex-row sm:justify-end sm:p-5">
                 <button type="button" onClick={() => setIsReviewOpen(false)} disabled={isQueueSending} className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Voltar e corrigir</button>
                 <button type="button" onClick={confirmPublication} disabled={isQueueSending} className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-black text-white shadow-lg shadow-emerald-200 hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60">
                   {isQueueSending ? <RefreshCw size={18} className="animate-spin" /> : <Send size={18} />}
-                  {isQueueSending ? 'Enviando fila...' : 'Confirmar e abrir WhatsApp'}
+                  {isQueueSending ? 'Enviando fila...' : singleOffer ? 'Enviar pela extensão' : 'Confirmar e abrir WhatsApp'}
                 </button>
               </div>
             </motion.div>
@@ -2749,7 +2766,7 @@ export default function App() {
 
               <div className="editor-actions pt-6 grid grid-cols-2 gap-3 border-t border-slate-100 sm:flex">
                 <button 
-                  onClick={handleDownloadImage}
+                  onClick={() => void handleDownloadImage(localProduct)}
                   className="flex-1 flex flex-col items-center gap-1.5 p-4 border border-slate-200 rounded-xl hover:bg-slate-50 transition-all group"
                 >
                   <ImageIcon size={20} className="text-slate-400 group-hover:text-blue-500" />
@@ -2763,7 +2780,7 @@ export default function App() {
                   <span className="text-[10px] font-black uppercase text-slate-400 group-hover:text-slate-900 leading-tight text-center">Copiar Imagem</span>
                 </button>
                 <button 
-                  onClick={handleCopy}
+                  onClick={() => void handleCopy(localProduct)}
                   className={cn(
                     "flex-1 flex flex-col items-center gap-1.5 p-4 border rounded-xl transition-all group",
                     isCopied ? "bg-blue-50 border-blue-200" : "border-slate-200 hover:bg-slate-50"
