@@ -358,29 +358,30 @@ export default function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
 
-  const toggleAllSelection = async (select: boolean) => {
-    if (!user) return;
-    try {
-      for (let start = 0; start < products.length; start += 450) {
-        const batch = writeBatch(db);
-        for (const product of products.slice(start, start + 450)) {
-          batch.update(doc(db, 'users', user.uid, 'products', product.id), { selected: select });
-        }
-        await batch.commit();
-      }
-    } catch (error) {
-      console.error('Erro ao selecionar todos:', error);
-      toast.error('Não foi possível atualizar toda a fila. Tente novamente.');
-    }
+  const [selection, setSelection] = useState<Record<string, boolean>>({});
+  const [hideOriginalPrices, setHideOriginalPrices] = useState<Record<string, boolean>>({});
+  const [isDeletingProducts, setIsDeletingProducts] = useState(false);
+
+  const isSelected = (product: Product) => selection[product.id] ?? !!product.selected;
+  const selectedProducts = products.filter(isSelected);
+  const selectedCount = selectedProducts.length;
+
+  const toggleAllSelection = (select: boolean) => {
+    setSelection(Object.fromEntries(products.map(product => [product.id, select])));
   };
 
   const toggleProductSelection = (id: string, current: boolean) => {
-    if (!user) return;
-    const pRef = doc(db, 'users', user.uid, 'products', id);
-    updateDoc(pRef, { selected: !current }).catch(err => console.error("Error toggling item:", err));
+    setSelection(previous => ({ ...previous, [id]: !current }));
   };
 
-  const selectedCount = products.filter(p => p.selected).length;
+  const toggleOriginalPrice = async (id: string, visible: boolean) => {
+    if (!user) return;
+    try {
+      await setDoc(doc(db, 'users', user.uid), { hideOriginalPrices: { [id]: !visible } }, { merge: true });
+    } catch {
+      toast.error('Não foi possível salvar a opção Mostrar De:.');
+    }
+  };
 
   const [inputUrl, setInputUrl] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -516,6 +517,8 @@ export default function App() {
 
   // Load user settings and products from Firebase
   useEffect(() => {
+    setSelection({});
+    setHideOriginalPrices({});
     if (!user) {
       setProducts([]);
       setSelectedProductId(null);
@@ -528,6 +531,7 @@ export default function App() {
     const userDocPath = `users/${user.uid}`;
     const userDocRef = doc(db, userDocPath);
     const unsubSettings = onSnapshot(userDocRef, (snap) => {
+      setHideOriginalPrices(snap.data()?.hideOriginalPrices ?? {});
       if (snap.exists()) {
         const data = snap.data();
         setGlobalSettings({
@@ -845,13 +849,14 @@ export default function App() {
       const headers = await getApiAuthHeaders();
       const res = await fetch(`/api/scrape?url=${encodeURIComponent(normalizedUrl)}`, { headers });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `Não foi possível capturar o produto (${res.status}).`);
+      const canTryShopeeExtension = marketplace.id === 'shopee' && [400, 422, 502, 503, 504].includes(res.status);
+      if (!res.ok && !canTryShopeeExtension) throw new Error(data.error || `Não foi possível capturar o produto (${res.status}).`);
 
       let title = typeof data.title === 'string' ? data.title.trim() : '';
       let image = typeof data.image === 'string' ? data.image.trim() : '';
       let priceValue = parseCurrencyValue(data.price);
       let originalValue = parseCurrencyValue(data.originalPrice);
-      let requiresManualPrice = data.requiresManualPrice === true;
+      let requiresManualPrice = canTryShopeeExtension || data.requiresManualPrice === true;
       let shopeeCaptureWarning = '';
       const serverMax = parseCurrencyValue(data.priceMax ?? '');
       if (marketplace.id === 'shopee' && priceValue !== null && serverMax !== null && serverMax > priceValue) {
@@ -884,7 +889,7 @@ export default function App() {
       }
 
       if (title.length < 8 || !image) {
-        throw new Error(`${marketplace.name} não forneceu título e foto válidos. Tente outro link do produto.`);
+        throw new Error(shopeeCaptureWarning || data.error || `${marketplace.name} não forneceu título e foto válidos. Tente outro link do produto.`);
       }
       if (!requiresManualPrice && (priceValue === null || priceValue <= 0)) {
         throw new Error(`${marketplace.name} não forneceu um preço válido. Tente outro link do produto.`);
@@ -918,6 +923,7 @@ export default function App() {
         setInputUrl('');
         if (requiresManualPrice) {
           setSelectedProductId(createdProductId);
+          setActiveWorkspace('editor');
           toast(shopeeCaptureWarning
             ? `${marketplace.name}: preço pendente. ${shopeeCaptureWarning}`
             : `${marketplace.name}: título e foto adicionados. Informe o preço no editor antes de enviar.`, { duration: 7000, icon: '⚠️' });
@@ -966,6 +972,33 @@ export default function App() {
     }
   };
 
+  const deleteSelectedProducts = async () => {
+    if (!user || !selectedCount || isDeletingProducts) return;
+    if (!window.confirm(`Excluir ${selectedCount} produto(s) selecionado(s)? Esta ação não pode ser desfeita.`)) return;
+    setIsDeletingProducts(true);
+    let deleted = 0;
+    try {
+      for (let start = 0; start < selectedCount; start += 450) {
+        const group = selectedProducts.slice(start, start + 450);
+        const batch = writeBatch(db);
+        for (const product of group) batch.delete(doc(db, 'users', user.uid, 'products', product.id));
+        await batch.commit();
+        deleted += group.length;
+        setSelection(previous => {
+          const next = { ...previous };
+          for (const product of group) delete next[product.id];
+          return next;
+        });
+      }
+      toast.success(`${deleted} produto(s) excluído(s).`);
+    } catch (error) {
+      console.error('Erro ao excluir selecionados:', error);
+      toast.error(`${deleted} de ${selectedCount} excluído(s). Não foi possível concluir.`);
+    } finally {
+      setIsDeletingProducts(false);
+    }
+  };
+
   const openAffiliateLinkBuilder = () => {
     if (!selectedProduct) return;
     const marketplace = resolveProductMarketplace(selectedProduct);
@@ -1008,7 +1041,7 @@ export default function App() {
       `${globalSettings.showEmojiTitle ? globalSettings.emojiTitle + ' ' : ''}*${cleanTitle}*`,
       `_Site Oficial ${p.store || marketplace.name}_`,
       ``,
-      p.originalPrice ? `${globalSettings.showEmojiPriceOriginal ? globalSettings.emojiPriceOriginal + ' ' : ''}${getEffectiveLabel(p.labelOriginalPrice, globalSettings.labelOriginalPrice)} ~${formatPrice(p.originalPrice)}~` : null,
+      p.originalPrice && !hideOriginalPrices[p.id] ? `${globalSettings.showEmojiPriceOriginal ? globalSettings.emojiPriceOriginal + ' ' : ''}${getEffectiveLabel(p.labelOriginalPrice, globalSettings.labelOriginalPrice)} ~${formatPrice(p.originalPrice)}~` : null,
       `${globalSettings.showEmojiPrice ? globalSettings.emojiPrice + ' ' : ''}${getEffectiveLabel(p.labelPrice, globalSettings.labelPrice)} *${formatPrice(p.price)}*`,
       p.coupon ? `${globalSettings.showEmojiCoupon ? globalSettings.emojiCoupon + ' ' : ''}${getEffectiveLabel(p.labelCoupon, globalSettings.labelCoupon)} *${p.coupon}*` : null,
       ``,
@@ -1275,8 +1308,7 @@ export default function App() {
     }, window.location.origin);
   });
 
-  const getPublicationSelection = () => products
-    .filter(product => product.selected)
+  const getPublicationSelection = () => selectedProducts
     .map(product => localProduct?.id === product.id ? { ...localProduct, selected: true } : product);
 
   const canPublish = (product: Product) => {
@@ -1291,7 +1323,7 @@ export default function App() {
       const store = detectMarketplaceUrl(product.link);
       return !product.title?.trim() || !store || store.id !== resolveProductMarketplace(product).id
         || /\s/.test(product.link.trim()) || price === null || price <= 0
-        || (!!product.originalPrice?.trim() && !parseCurrencyValue(product.originalPrice));
+        || (!hideOriginalPrices[product.id] && !!product.originalPrice?.trim() && !parseCurrencyValue(product.originalPrice));
     });
     const missingImage = items.filter((product) => !/^https:\/\//i.test(product.image || ''));
     return { invalid, missingImage };
@@ -2392,11 +2424,11 @@ export default function App() {
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
                   <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Fila ({filteredProducts.length})</h3>
-                  <button 
-                    onClick={() => toggleAllSelection(products.some(p => !p.selected))}
+                  <button type="button" disabled={!products.length || isDeletingProducts}
+                    onClick={() => toggleAllSelection(products.some(p => !isSelected(p)))}
                     className="text-[9px] font-black text-blue-500 uppercase hover:underline"
                   >
-                    {products.some(p => !p.selected) ? 'Marcar Tudo' : 'Desmarcar'}
+                    {products.some(p => !isSelected(p)) ? 'Marcar todos' : 'Desmarcar todos'}
                   </button>
                 </div>
                 <div className="relative">
@@ -2410,6 +2442,12 @@ export default function App() {
                    />
                 </div>
               </div>
+
+              <button type="button" disabled={!selectedCount || isDeletingProducts}
+                onClick={() => void deleteSelectedProducts()}
+                className="mb-3 self-start rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-700 disabled:opacity-50">
+                {isDeletingProducts ? 'Excluindo…' : `Excluir selecionados (${selectedCount})`}
+              </button>
 
               {/* Categories Filter */}
               <div className="flex gap-2 mb-3 overflow-x-auto pb-1 no-scrollbar">
@@ -2455,37 +2493,37 @@ export default function App() {
                         selectedProductId === p.id 
                           ? "bg-white border-blue-200 ring-2 ring-blue-50" 
                           : "bg-white border-slate-200 hover:border-slate-300",
-                        p.selected && "border-blue-400 bg-blue-50/30"
+                        isSelected(p) && "border-blue-400 bg-blue-50/30"
                       )}
                     >
                       <div 
-                        onClick={(e) => { e.stopPropagation(); toggleProductSelection(p.id, !!p.selected); }}
+                        onClick={(e) => { e.stopPropagation(); toggleProductSelection(p.id, isSelected(p)); }}
                         className={cn(
                           "absolute left-0 top-0 bottom-0 w-1 transition-all",
-                          p.selected ? "bg-blue-500" : "bg-transparent group-hover:bg-slate-200"
+                          isSelected(p) ? "bg-blue-500" : "bg-transparent group-hover:bg-slate-200"
                         )}
                       />
 
                       <div className="flex items-center gap-3 flex-1 overflow-hidden">
                         <div 
-                          onClick={(e) => { e.stopPropagation(); toggleProductSelection(p.id, !!p.selected); }}
+                          onClick={(e) => { e.stopPropagation(); toggleProductSelection(p.id, isSelected(p)); }}
                           onKeyDown={(event) => {
                             if (event.key === 'Enter' || event.key === ' ') {
                               event.preventDefault();
                               event.stopPropagation();
-                              toggleProductSelection(p.id, !!p.selected);
+                              toggleProductSelection(p.id, isSelected(p));
                             }
                           }}
                           role="checkbox"
-                          aria-checked={!!p.selected}
+                          aria-checked={!!isSelected(p)}
                           aria-label={`Selecionar ${p.title} para envio`}
                           tabIndex={0}
                           className={cn(
                             "w-4 h-4 rounded border flex items-center justify-center transition-all flex-shrink-0",
-                            p.selected ? "bg-blue-500 border-blue-500" : "bg-white border-slate-300"
+                            isSelected(p) ? "bg-blue-500 border-blue-500" : "bg-white border-slate-300"
                           )}
                         >
-                          {p.selected && <Check size={10} className="text-white" />}
+                          {isSelected(p) && <Check size={10} className="text-white" />}
                         </div>
 
                         <div className="w-10 h-10 bg-white rounded-lg border border-slate-100 flex-shrink-0 overflow-hidden">
@@ -2636,6 +2674,10 @@ export default function App() {
                     placeholder={globalSettings.labelOriginalPrice || "De:"}
                     className="text-[10px] font-black text-slate-500 uppercase tracking-tight bg-transparent border-none p-0 focus:ring-0 focus:outline-none w-full"
                   />
+                  <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                    <input type="checkbox" checked={!hideOriginalPrices[localProduct.id]} onChange={(event) => void toggleOriginalPrice(localProduct.id, event.target.checked)} />
+                    Mostrar De:
+                  </label>
                   <div className="relative">
                     <span className="absolute left-4 top-4 text-slate-400 text-sm font-bold">R$</span>
                     <input 
@@ -2904,7 +2946,7 @@ export default function App() {
                       {localProduct.title}
                     </p>
                     <p className="text-[12px] italic text-slate-400 font-serif">Site Oficial {localProduct.store || resolveProductMarketplace(localProduct).name}</p>
-                    {localProduct.originalPrice && (
+                    {localProduct.originalPrice && !hideOriginalPrices[localProduct.id] && (
                       <p className="text-[12px] text-slate-400">
                         {globalSettings.showEmojiPriceOriginal ? globalSettings.emojiPriceOriginal + ' ' : ''}
                         {getEffectiveLabel(localProduct.labelOriginalPrice, globalSettings.labelOriginalPrice)} <span className="line-through">{localProduct.originalPrice.startsWith('R$') ? localProduct.originalPrice : `R$ ${localProduct.originalPrice}`}</span>

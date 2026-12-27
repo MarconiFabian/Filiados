@@ -479,7 +479,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const canonicalUrl = new URL(`https://shopee.com.br/product/${ids.shopId}/${ids.itemId}`);
       shopeeApiProduct = await fetchShopeeApiProduct(ids);
-      response = await fetchMarketplaceHtml(canonicalUrl, marketplace, SHOPEE_PREVIEW_USER_AGENT);
+      try {
+        response = await fetchMarketplaceHtml(canonicalUrl, marketplace, SHOPEE_PREVIEW_USER_AGENT);
+      } catch (error) {
+        // A primeira resposta e os dados identificados pela API ainda podem conter a oferta.
+        if (!axios.isAxiosError(error)) throw error;
+      }
       console.info('shopee_product_resolved', {
         requestId: context.requestId,
         userId,
