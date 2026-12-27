@@ -388,8 +388,6 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [isAiLoading, setIsAiLoading] = useState(false);
-  const [isSharing, setIsSharing] = useState(false);
-  const [shareStep, setShareStep] = useState(1);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -643,7 +641,6 @@ export default function App() {
     setSelectedProductId(null);
     setLocalProduct(null);
     setPriceBeforeDiscount(null);
-    setShareStep(1);
     setBulkInput('');
     setActiveWorkspace('products');
   };
@@ -712,7 +709,6 @@ export default function App() {
     setSelectedProductId(null);
     setLocalProduct(null);
     setPriceBeforeDiscount(null);
-    setShareStep(1);
     setActiveWorkspace('products');
   }, [user?.uid]);
 
@@ -757,7 +753,6 @@ export default function App() {
   }, [products, user]);
 
   useEffect(() => {
-    setShareStep(1);
     setPriceBeforeDiscount(null);
   }, [selectedProductId]);
 
@@ -1073,104 +1068,6 @@ export default function App() {
     setTimeout(() => setIsCopied(false), 2000);
   };
 
-  const handleShare = () => {
-    if (!localProduct || !canPublish(localProduct)) return;
-    const text = encodeURIComponent(formatText(localProduct));
-    window.open(`https://wa.me/?text=${text}`, '_blank');
-  };
-
-  const shareToWhatsApp = async () => {
-    if (!localProduct || !canPublish(localProduct)) return;
-
-    // Celebration for super offers
-    if (localProduct.isHighlight) {
-      fireCelebration();
-    }
-
-    setIsSharing(true);
-    
-    try {
-      const text = formatText(localProduct);
-      
-      if (shareStep === 1) {
-        const encodedText = encodeURIComponent(text);
-        // Try direct protocol first
-        window.location.href = `whatsapp://send?text=${encodedText}`;
-        // Backup: open web version in 1 second if app didn't respond (or just as second tab)
-        setTimeout(() => {
-          window.open(`https://web.whatsapp.com/send?text=${encodedText}`, '_blank');
-        }, 800);
-        
-        toast.success("Enviando texto! Agora clique no Passo 2.", { duration: 4000 });
-        setShareStep(2);
-      } else {
-        toast.loading("Copiando foto...", { id: 'img-toast' });
-        
-        const proxiedUrl = `/api/proxy-image?url=${encodeURIComponent(localProduct.image)}`;
-        const response = await fetch(proxiedUrl, { headers: await getApiAuthHeaders() });
-        if (!response.ok) throw new Error("Erro na imagem");
-        const blob = await response.blob();
-
-        const img = new Image();
-        const imageUrl = URL.createObjectURL(blob);
-        
-        await new Promise((resolve, reject) => {
-          img.onload = async () => {
-            try {
-              const canvas = document.createElement('canvas');
-              canvas.width = img.width;
-              canvas.height = img.height;
-              const ctx = canvas.getContext('2d');
-              if (!ctx) throw new Error("Falha no Canvas");
-              
-              ctx.drawImage(img, 0, 0);
-              canvas.toBlob(async (pngBlob) => {
-                if (pngBlob) {
-                  try {
-                    await navigator.clipboard.write([
-                      new ClipboardItem({ 'image/png': pngBlob })
-                    ]);
-                    toast.success("Foto copiada! Basta COLAR no WhatsApp.", { id: 'img-toast', duration: 5000 });
-                    
-                    // Try to trigger app refocus via protocol
-                    window.location.href = "whatsapp://";
-                    
-                    // Backup: Open WhatsApp Web after a short delay to trigger focus
-                    setTimeout(() => {
-                      window.open('https://web.whatsapp.com', '_blank');
-                    }, 500);
-                    
-                    setShareStep(1);
-                    resolve(true);
-                  } catch (clipErr: any) {
-                    console.error("Clipboard Error:", clipErr);
-                    if (clipErr.name === 'NotAllowedError' || clipErr.message?.includes('focus')) {
-                      toast.error("O navegador bloqueou a cópia. Tente clicar no botão novamente sem mudar de aba.", { id: 'img-toast' });
-                    } else {
-                      toast.error("Erro ao copiar imagem. Tente novamente.", { id: 'img-toast' });
-                    }
-                    reject(clipErr);
-                  }
-                } else {
-                  reject(new Error("Falha ao gerar blob"));
-                }
-              }, 'image/png');
-            } catch (e) { reject(e); }
-          };
-          img.onerror = () => reject(new Error("Erro ao carregar imagem"));
-          img.src = imageUrl;
-        });
-        
-        URL.revokeObjectURL(imageUrl);
-      }
-    } catch (err) {
-      console.error(err);
-      toast.error("Erro no compartilhamento.", { id: 'img-toast' });
-    } finally {
-      setIsSharing(false);
-    }
-  };
-
   const handleDownloadImage = async () => {
     if (!localProduct?.image) return;
     try {
@@ -1271,6 +1168,7 @@ export default function App() {
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [bulkInput, setBulkInput] = useState('');
   const [isReviewOpen, setIsReviewOpen] = useState(false);
+  const [singleOffer, setSingleOffer] = useState<Product | null>(null);
   const [isDiagnosticOpen, setIsDiagnosticOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isQueueSending, setIsQueueSending] = useState(false);
@@ -1335,6 +1233,18 @@ export default function App() {
     return { invalid, missingImage };
   };
 
+  const reviewItems = singleOffer ? [singleOffer] : getPublicationSelection();
+
+  const reviewOfferWithPhoto = () => {
+    if (!localProduct || !canPublish(localProduct)) return;
+    if (validatePublicationSelection([localProduct]).missingImage.length) {
+      toast.error('Esta oferta precisa de uma foto para enviar como anúncio.');
+      return;
+    }
+    setSingleOffer(localProduct);
+    setIsReviewOpen(true);
+  };
+
   const openPublicationReview = () => {
     const items = getPublicationSelection();
     if (!items.length) {
@@ -1346,11 +1256,12 @@ export default function App() {
       toast.error(`Corrija título, preço e link de ${invalid.length} produto(s) antes de publicar.`);
       return;
     }
+    setSingleOffer(null);
     setIsReviewOpen(true);
   };
 
   const confirmPublication = async () => {
-    const selectedItems = getPublicationSelection();
+    const selectedItems = reviewItems;
     const { invalid } = validatePublicationSelection(selectedItems);
     if (!selectedItems.length || invalid.length) {
       setIsReviewOpen(false);
@@ -1633,13 +1544,13 @@ export default function App() {
                   <div>
                     <p className="text-xs font-black uppercase tracking-widest text-amber-300">Revisão obrigatória</p>
                     <h2 id="publication-review-title" className="mt-1 text-xl font-black sm:text-2xl">Confira antes de publicar</h2>
-                    <p className="mt-1 text-sm font-medium text-slate-300">A extensão receberá exatamente os anúncios mostrados abaixo.</p>
+                    <p className="mt-1 text-sm font-medium text-slate-300">{singleOffer ? 'A extensão vai preparar a foto com o texto como legenda. Ao confirmar, esta oferta substitui a fila carregada na extensão.' : 'Confira as ofertas antes de enviar para a extensão.'}</p>
                   </div>
                 </div>
                 <button type="button" onClick={() => !isQueueSending && setIsReviewOpen(false)} className="rounded-xl p-2 text-slate-300 hover:bg-white/10 hover:text-white"><X size={23} /></button>
               </div>
 
-              <div className="review-summary grid grid-cols-3 gap-2 border-b border-slate-200 bg-slate-50 p-3 sm:p-5">
+              {!singleOffer && <div className="review-summary grid grid-cols-3 gap-2 border-b border-slate-200 bg-slate-50 p-3 sm:p-5">
                 <div className="rounded-2xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-bold text-slate-500">Produtos</p>
                   <p className="mt-1 text-2xl font-black text-slate-950">{getPublicationSelection().length}</p>
@@ -1652,10 +1563,15 @@ export default function App() {
                   <p className="text-xs font-bold text-emerald-700">Proteção antirrepetição</p>
                   <p className="mt-1 flex items-center gap-2 text-sm font-black text-emerald-900"><ShieldCheck size={20} /> Ativada</p>
                 </div>
-              </div>
+              </div>}
 
               <div className="flex-1 space-y-3 overflow-y-auto p-4 custom-scrollbar sm:p-5">
-                {getPublicationSelection().map((product, index) => {
+                {singleOffer ? (
+                  <article className="mx-auto max-w-sm overflow-hidden rounded-2xl border border-emerald-200 bg-emerald-50">
+                    <ProductImage src={singleOffer.image} alt={singleOffer.title} className="max-h-[45vh] w-full bg-white object-contain" />
+                    <p className="whitespace-pre-wrap break-words p-4 text-sm text-slate-800">{formatText(singleOffer)}</p>
+                  </article>
+                ) : reviewItems.map((product, index) => {
                   const marketplace = resolveProductMarketplace(product);
                   const hasImage = /^https:\/\//i.test(product.image || '');
                   const affiliate = isAffiliateLink(product.link, marketplace.id);
@@ -2858,22 +2774,14 @@ export default function App() {
                     {isCopied ? "Copiado!" : "Copiar Texto"}
                   </span>
                 </button>
-                <button 
-                  onClick={shareToWhatsApp}
-                  disabled={isSharing}
-                  className={cn(
-                    "flex-[2] flex items-center justify-center gap-3 text-white p-4 rounded-xl shadow-lg transition-all active:scale-[0.98] disabled:opacity-50",
-                    shareStep === 1 ? "bg-[#25D366] hover:brightness-105 shadow-green-100" : "bg-blue-600 hover:bg-blue-700 shadow-blue-100"
-                  )}
+                <button
+                  type="button"
+                  onClick={reviewOfferWithPhoto}
+                  disabled={isQueueSending}
+                  className="flex-[2] flex items-center justify-center gap-3 rounded-xl bg-emerald-700 p-4 text-white shadow-lg transition hover:bg-emerald-800 disabled:opacity-50"
                 >
-                  {isSharing ? (
-                    <div className="w-5 h-5 border-2 border-white/20 border-t-white animate-spin rounded-full" />
-                  ) : (
-                    shareStep === 1 ? <Send size={20} className="fill-white" /> : <Smartphone size={20} />
-                  )}
-                  <span className="font-black text-sm uppercase tracking-tight">
-                    {shareStep === 1 ? "1. POSTAR TEXTO NO WHATSAPP" : "2. COPIAR FOTO PARA COLAR"}
-                  </span>
+                  <Send size={20} />
+                  <span className="text-sm font-black">Enviar foto e legenda</span>
                 </button>
               </div>
             </div>
